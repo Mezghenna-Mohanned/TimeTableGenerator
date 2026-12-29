@@ -1,4 +1,4 @@
-"""The pages where the faculty changes its data: teachers, formations and rooms."""
+"""Cards, forms and small helpers shared by the dashboard and the timetable view."""
 from PyQt5.QtCore import QEvent, QObject, Qt, pyqtSignal
 from PyQt5.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QFrame, QHBoxLayout, QHeaderView,
                              QLabel, QLineEdit, QMessageBox, QPushButton, QSpinBox, QTableWidget, QTableWidgetItem,
@@ -59,7 +59,7 @@ class TeachingDialog(QDialog):
         ok.rejected.connect(self.reject)
         lay = QVBoxLayout(self)
         lay.addLayout(form)
-        lay.addWidget(label("L'enseignant actuel de ces séances est remplacé.", "soft", True))
+        lay.addWidget(label("L'enseignant actuel de ces séances est remplacé. Le module est ajouté à ceux que cet enseignant peut donner.", "soft", True))
         lay.addWidget(ok)
         self.formation.currentIndexChanged.connect(self._sections)
         self.section.currentIndexChanged.connect(self._modules)
@@ -119,8 +119,8 @@ class TeachingDialog(QDialog):
 
 
 class TeacherCard(QFrame):
-    """Everything that can be changed about one teacher."""
-    changed, deleted = pyqtSignal(), pyqtSignal()
+    """Beside a teacher's timetable: name, limit, sessions given. Skills are in the dashboard."""
+    changed = pyqtSignal()
 
     def __init__(self, work):
         super().__init__()
@@ -169,8 +169,6 @@ class TeacherCard(QFrame):
         lay.addWidget(self.table, 1)
         lay.addLayout(row)
         lay.addWidget(label("Cliquez sur un créneau du planning pour le rendre indisponible ou disponible.", "soft", True))
-        self.kill = button("Supprimer cet enseignant", self._delete)
-        lay.addWidget(self.kill, 0, Qt.AlignLeft)
 
     def show_teacher(self, tid):
         self.id = tid
@@ -199,7 +197,7 @@ class TeacherCard(QFrame):
         t = self.work.faculty.teachers.get(self.id)
         name = " ".join(self.name.text().split())
         if t and name and name != t.name:
-            t.name = name
+            self.work.rename_teacher(self.id, name)
             self.changed.emit()
         elif t:
             self.name.setText(t.name)
@@ -219,16 +217,6 @@ class TeacherCard(QFrame):
             self.work.release(self.id, *self.rows[i][:4])
         self.changed.emit()
 
-    def _delete(self):
-        t = self.work.faculty.teachers[self.id]
-        n = sum(s.teacher == self.id for s in self.work.faculty.sessions)
-        text = f"Supprimer {t.name} ?"
-        if n:
-            text += f"\n\nSes {n} séances resteront au planning, avec un enseignant à désigner."
-        if ask(self, "Supprimer un enseignant", text, "Supprimer"):
-            self.work.delete_teacher(self.id)
-            self.deleted.emit()
-
 
 def ask(parent, title, text, yes):
     box = QMessageBox(QMessageBox.Question, title, text, parent=parent)
@@ -247,7 +235,7 @@ def spin(low, high, value, suffix=""):
     w.setRange(low, high)
     w.setValue(value)
     w.setSuffix(suffix)
-    w.setMinimumHeight(30)
+    w.setMinimumHeight(28)
     return w
 
 
@@ -358,160 +346,6 @@ def room_types(current):
     return w
 
 
-class FormationPage(QWidget):
-    """Modules with their weekly hours, and sections with their groups."""
-    changed = pyqtSignal()
-    deleted = pyqtSignal()
-    open_section = pyqtSignal(str, str)
-
-    def __init__(self, work):
-        super().__init__()
-        self.work, self.code = work, None
-        self.about = label(name="soft")
-        top = QHBoxLayout()
-        top.addWidget(self.about)
-        top.addStretch()
-        top.addWidget(button("Modifier la formation", self._formation))
-        top.addWidget(button("Supprimer la formation", self._delete))
-        self.modules = table(["Module", "Cours", "TD", "TP", "Sans enseignant"])
-        self.sections = table(["Section", "Groupes", "Sans enseignant"])
-        left, self.module_edit, self.module_delete = self._block(
-            "Modules, avec les séances par semaine et par groupe", self.modules, "Ajouter un module", self.add_module, self.edit_module, self.delete_module)
-        right, self.section_edit, self.section_delete = self._block(
-            "Sections et groupes", self.sections, "Ajouter une section", self.add_section, self.edit_section, self.delete_section)
-        self.see = button("Voir le planning", lambda: self.open_section.emit(self.code, self._section()))
-        right.itemAt(2).layout().insertWidget(3, self.see)
-        self.sections.itemSelectionChanged.connect(lambda: self.see.setEnabled(self.sections.currentRow() >= 0))
-        columns = QHBoxLayout()
-        columns.setSpacing(20)
-        columns.addLayout(left, 3)
-        columns.addLayout(right, 2)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(14)
-        lay.addLayout(top)
-        lay.addLayout(columns, 1)
-        self.hint = label(name="soft", wrap=True)
-        lay.addWidget(self.hint)
-
-    def _block(self, title, w, add, on_add, on_edit, on_delete):
-        lay = QVBoxLayout()
-        lay.setSpacing(8)
-        lay.addWidget(label(title, "section"))
-        lay.addWidget(w, 1)
-        row = QHBoxLayout()
-        edit, delete = button("Modifier", on_edit), button("Supprimer", on_delete)
-        for b in (button(add, on_add), edit, delete):
-            row.addWidget(b)
-        row.addStretch()
-        lay.addLayout(row)
-        w.itemSelectionChanged.connect(lambda: [b.setEnabled(w.currentRow() >= 0) for b in (edit, delete)])
-        w.cellDoubleClicked.connect(lambda *_: on_edit())
-        return lay, edit, delete
-
-    def show_formation(self, code):
-        self.code = code
-        x, work = self.work.faculty.formations[code], self.work
-        self.about.setText(f"{x['cycle']}, année {x['year']}, code {code}")
-        fill(self.modules, [(m["name"], f"{m['cours_per_week']}{' en ligne' if m['online'] else ''}", m["td_per_group"],
-                             m["tp_per_group"], work.unassigned(code, m["code"]) or "") for m in x["modules"]])
-        names = work.sections(code)
-        missing = {s: 0 for s in names}
-        for s in work.faculty.sessions:
-            if s.formation == code and not s.teacher and not s.online:
-                missing[s.section] += 1
-        fill(self.sections, [(s, ", ".join(work.faculty.groups[code, s]), missing[s] or "") for s in names])
-        for b in (self.module_edit, self.module_delete, self.section_edit, self.section_delete, self.see):
-            b.setEnabled(False)
-        n = sum(missing.values())
-        self.hint.setText(f"{plural(n, 'séance')} sans enseignant. Pour en donner un : onglet Enseignants, puis Ajouter." if n else
-                          "Ajoutez au moins une section et un module." if not names or not x["modules"] else "")
-
-    def _module(self):
-        return self.work.faculty.formations[self.code]["modules"][self.modules.currentRow()]
-
-    def _section(self):
-        return self.work.sections(self.code)[self.sections.currentRow()]
-
-    def _run(self, dialog):
-        if dialog.exec_():
-            self.changed.emit()
-
-    # ---- modules --------------------------------------------------------
-    def _module_form(self, title, yes, m, save):
-        name = QLineEdit(m["name"] if m else "")
-        cours, td, tp = (spin(0, 10, m[k] if m else v) for k, v in
-                         (("cours_per_week", 1), ("td_per_group", 1), ("tp_per_group", 0)))
-        online = QCheckBox("Cours en ligne, sans salle")
-        online.setChecked(bool(m and m["online"]))
-        return Form(self, title, yes, [("Nom", name), ("Cours par semaine", cours), ("TD par groupe", td),
-                                       ("TP par groupe", tp), ("", online)],
-                    lambda: save(name.text(), cours.value(), td.value(), tp.value(), online.isChecked()),
-                    "Une séance dure 1 h 30.")
-
-    def add_module(self):
-        self._run(self._module_form("Ajouter un module", "Ajouter", None, lambda *v: self.work.add_module(self.code, *v)))
-
-    def edit_module(self):
-        m = self._module()
-        self._run(self._module_form("Modifier un module", "Enregistrer", m,
-                                    lambda *v: self.work.change_module(self.code, m["code"], *v)))
-
-    def delete_module(self):
-        m = self._module()
-        n = sum((s.formation, s.module) == (self.code, m["code"]) for s in self.work.faculty.sessions)
-        if ask(self, "Supprimer un module", f"Supprimer {m['name']} ?\n\n{plural(n, 'séance')} de cette formation "
-               "et leurs enseignants seront retirés. C'est définitif.", "Supprimer"):
-            self.work.delete_module(self.code, m["code"])
-            self.changed.emit()
-
-    # ---- sections -------------------------------------------------------
-    def add_section(self):
-        name, count = QLineEdit(placeholderText="Par exemple A ou 10"), spin(1, 12, 4)
-        self._run(Form(self, "Ajouter une section", "Ajouter", [("Nom", name), ("Nombre de groupes", count)],
-                       lambda: self.work.add_section(self.code, name.text(), count.value()),
-                       "Elle reçoit tous les modules de la formation, avec des enseignants à désigner."))
-
-    def edit_section(self):
-        old = self._section()
-        groups = self.work.faculty.groups[self.code, old]
-        name, count = QLineEdit(old), spin(1, 12, len(groups))
-        d = Form(self, "Modifier une section", "Enregistrer", [("Nom", name), ("Nombre de groupes", count)],
-                 lambda: self.work.change_section(self.code, old, name.text(), count.value()))
-
-        def warn(n):
-            gone = groups[n:]
-            d.note.setText(f"Les séances de {', '.join(gone)} et leurs enseignants seront retirés. C'est définitif.")
-            d.note.setVisible(bool(gone))
-        count.valueChanged.connect(warn)
-        self._run(d)
-
-    def delete_section(self):
-        sec = self._section()
-        n = sum((s.formation, s.section) == (self.code, sec) for s in self.work.faculty.sessions)
-        if ask(self, "Supprimer une section", f"Supprimer la section {sec} ?\n\n{plural(n, 'séance')} et leurs enseignants "
-               "seront retirés. C'est définitif.", "Supprimer"):
-            self.work.delete_section(self.code, sec)
-            self.changed.emit()
-
-    # ---- the formation itself -------------------------------------------
-    def _formation(self):
-        name, cycle, year = formation_fields(self.work.faculty.formations[self.code])
-        self._run(Form(self, "Modifier la formation", "Enregistrer", [("Nom", name), ("Cycle", cycle), ("Année", year)],
-                       lambda: self.work.change_formation(self.code, name.text(), cycle.currentText(), year.value()), YEAR_NOTE))
-
-    def _delete(self):
-        x = self.work.faculty.formations[self.code]
-        if ask(self, "Supprimer une formation", f"Supprimer {x['name']} ?\n\nSes {len(x['modules'])} modules et "
-               f"{len(self.work.sections(self.code))} sections seront supprimés. C'est définitif.", "Supprimer"):
-            try:
-                self.work.delete_formation(self.code)
-            except Refused as e:
-                QMessageBox.information(self, "Suppression impossible", str(e))
-            else:
-                self.deleted.emit()
-
-
 class RoomCard(QFrame):
     """Name, type and capacity of one room."""
     changed = pyqtSignal(str)
@@ -520,7 +354,7 @@ class RoomCard(QFrame):
     def __init__(self, work):
         super().__init__()
         self.work, self.room = work, None
-        self.setFixedWidth(330)
+        self.setFixedWidth(300)
         self.name, self.kind, self.groups = QLineEdit(), room_types("TD"), spin(1, 12, 4, " groupes")
         form = QFormLayout()
         form.addRow("Nom", self.name)
@@ -537,7 +371,7 @@ class RoomCard(QFrame):
         self.kind.installEventFilter(self._no_wheel)
         self.groups.installEventFilter(self._no_wheel)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(0, 0, 12, 0)
+        lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(10)
         lay.addLayout(form)
         for w in (self.note, self.error):
@@ -584,11 +418,10 @@ class RoomCard(QFrame):
             self.changed.emit(name)
 
     def _delete(self):
-        plan = self.work.plan
-        n = sum(r == self.room for *_, r in plan.placed.values()) if plan else 0
-        text = f"Supprimer la salle {self.room} ?"
+        n = sum(r == self.room for s in self.work.semesters.values() if s.plan for *_, r in s.plan.placed.values())
+        text = f"Supprimer la salle {self.room} ? Elle ne servira plus dans aucun semestre."
         if n:
-            text += f"\n\n{plural(n, 'séance')} du planning actuel devront changer de salle : il faudra générer à nouveau."
+            text += f"\n\n{plural(n, 'séance')} des plannings actuels devront changer de salle : il faudra générer à nouveau."
         if ask(self, "Supprimer une salle", text, "Supprimer"):
             self.work.delete_room(self.room)
             self.deleted.emit()

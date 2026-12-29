@@ -29,7 +29,7 @@ def consistent(w):
     for s in f.sessions:
         m = w.module(s.formation, s.module)
         assert s.name == m["name"] and (s.group is None or s.group in f.groups[s.formation, s.section])
-        assert s.teacher is None or s.teacher in f.teachers
+        assert s.teacher is None or f.teachers[s.teacher].can(s)
         count[s.formation, s.section, s.group, s.module, "C" if s.group is None else s.type] += 1
     for (code, sec), groups in f.groups.items():
         assert len(set(groups)) == len(groups) > 0
@@ -38,6 +38,11 @@ def consistent(w):
             for kind, key in (("TD", "td_per_group"), ("TP", "tp_per_group")):
                 n = [count[code, sec, g, m["code"], kind] for g in groups]
                 assert all(x <= m[key] for x in n) and (f.year(code) > 2 or set(n) == {m[key]}), (code, sec, m, n)
+    names = {m["name"] for x in f.formations.values() for m in x["modules"]}
+    assert all(set(t.modules) <= names and len(set(t.modules)) == len(t.modules) for t in f.teachers.values())
+    others = [x.faculty for x in w.semesters.values()]
+    assert all(set(x.teachers) == set(f.teachers) and x.all_rooms() == f.all_rooms() for x in others)
+    assert all(x.teachers[t].name == y.name and x.teachers[t].types == y.types for x in others for t, y in f.teachers.items())
     pools = [*f.lecture_rooms, *f.td_rooms, *f.tp_rooms]
     assert len(set(pools)) == len(pools) and all(r in f.room_types for r in f.all_rooms())
     if w.plan:
@@ -55,7 +60,8 @@ def test_random_edits():
         secs, mods = w.sections(code), f.formations[code]["modules"]
         hours = (rng.randint(0, 2), rng.randint(0, 2), rng.randint(0, 1), rng.random() < 0.1)
         do = rng.choice(["add_module", "change_module", "delete_module", "add_section", "change_section", "delete_section",
-                         "add_formation", "delete_formation", "change_formation", "add_room", "change_room", "delete_room"])
+                         "add_formation", "delete_formation", "change_formation", "add_room", "change_room", "delete_room",
+                         "add_teacher", "delete_teacher", "set_types", "set_skills", "assign", "complete"])
         try:
             if do == "add_module":
                 w.add_module(code, rng.choice(["Test", "Réseaux", f"M{step}"]), *hours)
@@ -76,6 +82,21 @@ def test_random_edits():
                 w.delete_formation(code)
             elif do == "change_formation":
                 w.change_formation(code, "Nom", "Master", 1)
+            elif do == "add_teacher":
+                w.add_teacher()
+            elif do in ("delete_teacher", "set_types", "set_skills", "assign"):
+                t = rng.choice(list(f.teachers))
+                if do == "delete_teacher":
+                    w.delete_teacher(t)
+                elif do == "set_types":
+                    w.set_types(t, rng.sample(["Cours", "TD", "TP"], rng.randint(0, 3)))
+                elif do == "set_skills":
+                    w.set_skills(t, modules=rng.sample(w.module_names(), 3))
+                else:
+                    s = rng.choice(f.sessions)
+                    w.assign(t, s.formation, s.section, s.module, s.type, [s.group])
+            elif do == "complete":
+                w.complete()
             else:
                 r = rng.choice(f.all_rooms())
                 kind = rng.choice(["Cours", "TD", "TP"])
@@ -97,6 +118,65 @@ def test_random_edits():
             again = Work(w.path)
             assert again.faculty.to_dict() == w.faculty.to_dict() and again.plan == w.plan
     print("  ", dict(done))
+
+
+def test_skills():
+    w = Work(Path(tempfile.mkdtemp()) / "w.json")
+    f, g = (s.faculty for s in w.semesters.values())
+    assert len(f.teachers) == 150 and not w.missing()
+    load = Counter(s.teacher for s in f.sessions if s.teacher)
+    # someone who stops giving TP loses exactly the TP, in both semesters, and others take them
+    t = next(t for t, x in f.teachers.items() if set(x.types) == {"Cours", "TP"} and all(
+        any(s.teacher == t and s.type == "TP" for s in y.sessions) for y in (f, g)))
+    lost = [s for y in (f, g) for s in y.sessions if s.teacher == t and s.type == "TP"]
+    kept = sum(s.teacher == t for y in (f, g) for s in y.sessions) - len(lost)
+    w.set_types(t, ["Cours"])
+    assert all(s.teacher is None for s in lost) and kept == sum(s.teacher == t for y in (f, g) for s in y.sessions)
+    left = [s for x in w.semesters.values() for s in x.complete()]
+    assert all(s.teacher != t for s in lost) and all(s.teacher or s in left for s in lost)
+    for s in left:  # only when nobody else can
+        y = f if s in f.sessions else g
+        now = Counter(x.teacher for x in y.sessions)
+        same = {x.teacher for x in y.sessions if (x.formation, x.section, x.group, x.module, x.type) == (s.formation, s.section, s.group, s.module, s.type)}
+        assert not [x for x in y.teachers.values() if x.can(s) and now[x.id] < 14 and same == {None}], s
+    consistent(w)
+    # a deleted teacher: the sessions go to qualified people, one per group, within limits
+    t = load.most_common(1)[0][0]
+    w.delete_teacher(t)
+    w.complete()
+    consistent(w)
+    who = {}
+    for s in f.sessions:
+        if s.group and s.teacher:
+            who.setdefault((s.formation, s.section, s.group, s.module, s.type), set()).add(s.teacher)
+    assert all(len(x) == 1 for x in who.values()) and max(Counter(s.teacher for s in f.sessions if s.teacher).values()) <= 18
+    # a new name follows the people who give the module
+    code, m = "ING1-INFO", w.module("ING1-INFO", "ALG")
+    givers = {s.teacher for s in f.sessions if (s.formation, s.module) == (code, "ALG")} - {None}
+    w.change_module(code, "ALG", "Algèbre nouvelle", *(m[k] for k in ("cours_per_week", "td_per_group", "tp_per_group", "online")))
+    assert givers and all("Algèbre nouvelle" in f.teachers[t].modules for t in givers)
+    consistent(w)
+    # one more TD: same person as before
+    m = w.module(code, "ALG")
+    w.change_module(code, "ALG", m["name"], m["cours_per_week"], m["td_per_group"] + 1, m["tp_per_group"], m["online"])
+    consistent(w)
+    t = w.add_teacher()
+    w.set_skills(t, modules=["Algèbre nouvelle"])
+    w.delete_module(code, "ALG")
+    assert f.teachers[t].modules == []
+
+
+def test_formation_in_the_other_semester():
+    w = Work(Path(tempfile.mkdtemp()) / "w.json")
+    s1, s2 = w.semesters
+    b = w.semesters[s2]
+    assert "M2-IL" not in b.faculty.formations
+    w.bring_formation("M2-IL", s2)
+    assert b.faculty.groups["M2-IL", "A"] == w.faculty.groups["M2-IL", "A"] and b.faculty.formations["M2-IL"]["modules"] == []
+    b.add_module("M2-IL", "Stage", 1, 0, 0, False)
+    assert "Stage" not in w.module_names() and len(b.missing()) == 1
+    w.delete_formation("M2-IL")
+    assert "M2-IL" not in w.formation_codes()
 
 
 def test_exact_effects():

@@ -13,7 +13,7 @@ from edt.swap import colour
 
 def test_checker_sees_planted_errors():
     """The checker is only worth something if it notices each kind of error."""
-    f = Faculty()
+    f = Faculty.load()
     plan = generate(f, 1, seeds=(1,))
     assert broken_rules(f, plan) == []
     by = lambda test: [s for s in f.sessions if test(s)]
@@ -65,7 +65,7 @@ def test_colouring():
 
 
 def test_seeds():
-    f = Faculty()
+    f = Faculty.load()
     for seed in range(10, 16):
         plan = generate(f, 0, seeds=(seed,))
         assert broken_rules(f, plan) == [] and not plan.loosened, seed
@@ -73,7 +73,7 @@ def test_seeds():
 
 def test_busy_teachers():
     """Extreme case: every teacher is away on two random days, plus random single slots."""
-    f = Faculty()
+    f = Faculty.load()
     rng = random.Random(3)
     load = Counter(s.teacher for s in f.sessions)
     for t in f.teachers.values():
@@ -88,7 +88,7 @@ def test_busy_teachers():
 
 def test_some_teachers_away():
     """Likely case: one teacher in three is away one full day."""
-    f = Faculty()
+    f = Faculty.load()
     rng = random.Random(5)
     for t in f.teachers.values():
         if rng.random() < 1 / 3:
@@ -101,7 +101,7 @@ def test_some_teachers_away():
 
 def test_few_labs():
     """Only 20 labs: 507 TP for 600 places."""
-    f = Faculty()
+    f = Faculty.load()
     f.tp_rooms = f.tp_rooms[:20]
     plan = generate(f, 5, seeds=(1,))
     assert broken_rules(f, plan) == []
@@ -109,14 +109,14 @@ def test_few_labs():
 
 
 def test_impossible_is_said():
-    f = Faculty()
+    f = Faculty.load()
     f.tp_rooms = f.tp_rooms[:14]  # 420 places, too few
     for change in ("labs", "max", "slots"):
         if change == "max":
-            f = Faculty()
+            f = Faculty.load()
             next(iter(f.teachers.values())).max_sessions = 1
         if change == "slots":
-            f = Faculty()
+            f = Faculty.load()
             t = Counter(s.teacher for s in f.sessions if s.teacher).most_common(1)[0][0]
             f.teachers[t].unavailable = {(d, s) for d in range(4) for s in range(5)}
         try:

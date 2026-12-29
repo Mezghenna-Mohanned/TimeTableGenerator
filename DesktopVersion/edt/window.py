@@ -6,16 +6,17 @@ import traceback
 
 from PyQt5.QtCore import Qt, QThread, QTimer, pyqtSignal
 from PyQt5.QtGui import QKeySequence
-from PyQt5.QtWidgets import (QApplication, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLineEdit, QListWidget,
+from PyQt5.QtWidgets import (QApplication, QButtonGroup, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLineEdit, QListWidget,
                              QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
                              QScrollArea, QShortcut, QStackedWidget, QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
                              QWidget)
 
 from . import sheet as sh
 from .check import broken_rules, quality
-from .pages import FormationPage, RoomCard, TeacherCard, ask, button, label, new_formation, new_room, plural
+from .dashboard import Dashboard, short
+from .pages import TeacherCard, ask, button, label
 from .planner import Cancelled, NoSolution, generate
-from .store import WORK_FILE, Work
+from .store import WORK_FILE, OldFile, Work
 
 DURATIONS = [("Rapide, 15 s", 15), ("Normal, 45 s", 45), ("Soigné, 2 min", 120)]
 STYLE = """
@@ -27,6 +28,7 @@ QMainWindow, QDialog, QMessageBox { background: #F3F5F2; }
 #soft { color: #5E6962; }
 #section { font-weight: 600; }
 #status { background: #FFFFFF; border-top: 1px solid #D5DAD4; }
+#note { background: #F8E6BF; color: #6B4300; border-radius: 4px; padding: 7px 10px; }
 #bad { color: #A3211A; font-weight: 600; }
 #good { color: #17543A; font-weight: 600; }
 QPushButton { background: #FFFFFF; border: 1px solid #BCC4BC; border-radius: 4px; padding: 6px 14px; }
@@ -38,6 +40,9 @@ QPushButton#main:hover { background: #245390; }
 QPushButton#main:disabled { background: #9FAEC0; border-color: #9FAEC0; color: #FFFFFF; }
 QPushButton#link { border: none; background: transparent; color: #1B4272; padding: 4px 2px; text-decoration: underline; }
 QPushButton::menu-indicator { subcontrol-position: right center; right: 6px; }
+QPushButton#view { border: none; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: #5E6962; padding: 7px 8px; }
+QPushButton#view:hover { color: #1B4272; }
+QPushButton#view:checked { color: #1B4272; border-bottom-color: #1B4272; }
 QLineEdit { background: #FFFFFF; border: 1px solid #BCC4BC; border-radius: 4px; padding: 5px 7px; min-height: 18px; }
 QLineEdit:focus { border-color: #1B4272; }
 QTreeWidget, QListWidget, QTableWidget, QPlainTextEdit { background: #FFFFFF; border: 1px solid #D5DAD4; outline: 0; }
@@ -92,13 +97,26 @@ class Window(QMainWindow):
         middle.setSpacing(16)
         middle.addWidget(self._side())
         middle.addWidget(self._center(), 1)
-        lay.addLayout(middle, 1)
+        timetables = QWidget()
+        timetables.setLayout(middle)
+        self.dashboard = Dashboard(self.work)
+        self.dashboard.changed.connect(self._data_changed)
+        self.dashboard.open_section.connect(lambda code: self._see(("section", (code, self.work.sections(code)[0]))))
+        self.dashboard.open_teacher.connect(self._see_teacher)
+        board = QWidget()
+        around = QVBoxLayout(board)
+        around.setContentsMargins(16, 6, 16, 12)
+        around.addWidget(self.dashboard)
+        self.main = QStackedWidget()
+        self.main.addWidget(board)
+        self.main.addWidget(timetables)
+        lay.addWidget(self.main, 1)
         lay.addWidget(self._bottom())
         self.setCentralWidget(body)
         self.timer = QTimer(self, interval=200)
         self.timer.timeout.connect(self._tick)
         QShortcut(QKeySequence("Ctrl+G"), self, self.generate)
-        QShortcut(QKeySequence("Ctrl+F"), self, lambda: self.search[self.tabs.currentIndex()].setFocus())
+        QShortcut(QKeySequence("Ctrl+F"), self, self._find)
         self._fill_lists()
         self._open(("section", next(iter(self.work.faculty.groups), None)))
         self._check()
@@ -110,7 +128,22 @@ class Window(QMainWindow):
         row.setContentsMargins(16, 10, 16, 10)
         row.setSpacing(10)
         row.addWidget(label("Emplois du temps", "app"))
-        row.addWidget(label("Faculté d'Informatique, USTHB", "soft"))
+        self.views = QButtonGroup(self)
+        row.addSpacing(8)
+        for i, text in enumerate(("Tableau de bord", "Plannings")):
+            b = button(text, lambda i=i: self.show_view(i), "view")
+            b.setCheckable(True)
+            b.setChecked(i == 0)
+            self.views.addButton(b, i)
+            row.addWidget(b)
+        self.semester = QComboBox()
+        self.semester.setMinimumHeight(32)
+        self.semester.setToolTip("Chaque semestre garde ses modules, ses enseignants et son planning")
+        self.semester.addItems(self.work.semesters)
+        self.semester.setCurrentText(self.work.current)
+        self.semester.currentTextChanged.connect(self.change_semester)
+        row.addSpacing(8)
+        row.addWidget(self.semester)
         row.addStretch()
         self.progress = QProgressBar(textVisible=False)
         self.progress.setFixedWidth(200)
@@ -122,11 +155,12 @@ class Window(QMainWindow):
             self.duration.addItem(text, seconds)
         self.duration.setCurrentIndex(1)
         self.duration.setMinimumHeight(32)
-        self.go = button("Générer", self.generate, "main")
-        self.go.setToolTip("Planifier toutes les sections (Ctrl+G)")
+        self.go = button("", self.generate, "main")
+        self.go.setToolTip("Planifier toutes les sections de ce semestre seulement (Ctrl+G)")
         self.pdf = QPushButton("Exporter en PDF  ")
         menu = QMenu(self.pdf)
-        menu.addAction("Ce planning", lambda: self.export("this"))
+        self.this = menu.addAction("Ce planning", lambda: self.export("this"))
+        self.this.setEnabled(False)  # the window opens on the dashboard
         menu.addSeparator()
         menu.addAction("Toutes les sections", lambda: self.export("section"))
         menu.addAction("Tous les groupes", lambda: self.export("group"))
@@ -145,11 +179,9 @@ class Window(QMainWindow):
         self.tree.setHeaderHidden(True)
         self.tree.setIndentation(14)
         self.search = []
-        self.new = []
-        for name, w, hint, add, action in (
-                ("Formations", self.tree, "Chercher une formation", "Nouvelle formation", self.add_formation),
-                ("Enseignants", self.teachers, "Chercher un enseignant", "Nouvel enseignant", self.add_teacher),
-                ("Salles", self.rooms, "Chercher une salle", "Nouvelle salle", self.add_room)):
+        for name, w, hint in (("Formations", self.tree, "Chercher une formation"),
+                              ("Enseignants", self.teachers, "Chercher un enseignant"),
+                              ("Salles", self.rooms, "Chercher une salle")):
             page = QWidget()
             lay = QVBoxLayout(page)
             lay.setContentsMargins(0, 8, 0, 0)
@@ -158,9 +190,8 @@ class Window(QMainWindow):
             self.search.append(field)
             lay.addWidget(field)
             lay.addWidget(w, 1)
-            self.new.append(button(add, action))
-            lay.addWidget(self.new[-1])
             self.tabs.addTab(page, name)
+        self.tree.itemClicked.connect(lambda item, _: item.flags() & Qt.ItemIsSelectable or item.setExpanded(not item.isExpanded()))
         self.tree.currentItemChanged.connect(lambda item, _: item and self._picked(item.data(0, Qt.UserRole)))
         self.teachers.currentItemChanged.connect(lambda item, _: item and self._picked(("teacher", item.data(Qt.UserRole))))
         self.rooms.currentItemChanged.connect(lambda item, _: item and self._picked(("room", item.data(Qt.UserRole))))
@@ -175,7 +206,7 @@ class Window(QMainWindow):
         head = QHBoxLayout()
         self.title = label(name="title")
         head.addWidget(self.title)
-        self.modify = button("Modifier les modules et les groupes", lambda: self._open(("formation", self.key[0])), "link")
+        self.modify = button("Modifier les modules et les groupes", self._edit_modules, "link")
         head.addSpacing(8)
         head.addWidget(self.modify)
         head.addStretch()
@@ -188,14 +219,6 @@ class Window(QMainWindow):
         lay.addLayout(head)
         self.card = TeacherCard(self.work)
         self.card.changed.connect(self._edited)
-        self.card.deleted.connect(self._deleted)
-        self.room = RoomCard(self.work)
-        self.room.changed.connect(self._room_changed)
-        self.room.deleted.connect(self._room_deleted)
-        self.formation = FormationPage(self.work)
-        self.formation.changed.connect(self._formation_changed)
-        self.formation.deleted.connect(self._formation_deleted)
-        self.formation.open_section.connect(lambda code, sec: self._open(("section", (code, sec))))
         self.sheet = sh.SheetView()
         self.sheet.slot_clicked.connect(self._toggle)
         scroll = QScrollArea(widgetResizable=True)
@@ -207,18 +230,16 @@ class Window(QMainWindow):
                   label("Un clic planifie toutes les sections et tous les groupes, sans chevauchement.", "soft")):
             w.setAlignment(Qt.AlignCenter)
             box.addWidget(w)
-        self.first = button("Générer", self.generate, "main")
+        self.first = button("", self.generate, "main")
         box.addSpacing(8)
         box.addWidget(self.first, 0, Qt.AlignCenter)
         box.addStretch()
         self.stack = QStackedWidget()
         self.stack.addWidget(scroll)
         self.stack.addWidget(empty)
-        self.stack.addWidget(self.formation)
         row = QHBoxLayout()
         row.setSpacing(0)
         row.addWidget(self.card)
-        row.addWidget(self.room)
         row.addWidget(self.stack, 1)
         lay.addLayout(row, 1)
         return page
@@ -262,6 +283,7 @@ class Window(QMainWindow):
                 cycles[x["cycle"]].setExpanded(True)
             top = QTreeWidgetItem(cycles[x["cycle"]], [x["name"]])
             top.setToolTip(0, x["name"])
+            top.setFlags(Qt.ItemIsEnabled)
             top.setData(0, Qt.UserRole, ("formation", code))
             for sec in self.work.sections(code):
                 item = QTreeWidgetItem(top, [f"Section {sec}"])
@@ -290,8 +312,9 @@ class Window(QMainWindow):
 
     def _open(self, data):
         """Show a line of the tree, whichever tab is in front."""
-        if data[1] is None:
-            data = ("formation", next(iter(self.work.faculty.formations)))
+        if data[1] is None:  # no section at all
+            self.tree.setCurrentItem(None)
+            return self.select(None, None)
         item = next(i for i in self._items() if i.data(0, Qt.UserRole) == data)
         self.tabs.blockSignals(True)
         self.tabs.setCurrentIndex(0)
@@ -335,7 +358,7 @@ class Window(QMainWindow):
         """Changing tab shows what is selected there, or the first line."""
         if i == 0:
             item = self.tree.currentItem()
-            self._open(item and item.data(0, Qt.UserRole) or ("section", next(iter(self.work.faculty.groups), None)))
+            self._open(item and item.flags() & Qt.ItemIsSelectable and item.data(0, Qt.UserRole) or ("section", next(iter(self.work.faculty.groups), None)))
             return
         w = self.teachers if i == 1 else self.rooms
         if w.currentItem():
@@ -349,28 +372,22 @@ class Window(QMainWindow):
         self.refresh()
 
     def refresh(self):
-        teacher, formation = self.view == "teacher", self.view == "formation"
-        self.card.setVisible(teacher)
-        self.room.setVisible(self.view == "room")
+        self.card.setVisible(self.view == "teacher")
         self.modify.setVisible(self.view in ("section", "group"))
-        for tag in self.legend:
-            tag.setVisible(not formation)
-        if formation:
-            self.title.setText(self.work.faculty.formations[self.key]["name"])
-            self.formation.show_formation(self.key)
-            self.stack.setCurrentIndex(2)
-            return
+        if self.view is None:
+            self.title.setText("")
+            return self.stack.setCurrentIndex(1)
         sheet = sh.build(self.work, self.view, self.key)
         self.title.setText(sheet.title)
-        if self.view == "room":
-            self.room.show_room(self.key)
-        if teacher:
+        if self.view == "teacher":
             self.card.show_teacher(self.key)
-        self.sheet.show_sheet(sheet, clickable=teacher)
-        self.stack.setCurrentIndex(0 if self.work.plan or teacher or self.view == "room" else 1)
+        self.sheet.show_sheet(sheet, clickable=self.view == "teacher")
+        self.stack.setCurrentIndex(0 if self.work.plan or self.view in ("teacher", "room") else 1)
 
     def _check(self):
         plan = self.work.plan
+        for b in (self.go, self.first):
+            b.setText(f"Générer le {short(self.work.current)}")
         self.pdf.setEnabled(bool(plan))
         self.problems = broken_rules(self.work.faculty, plan) if plan else []
         if plan:
@@ -412,6 +429,61 @@ class Window(QMainWindow):
             words[:2] = [self.work.faculty.teachers[words[1]].name]
         return " ".join(words)
 
+    def change_semester(self, name):
+        """Show another semester, on the same line when it exists there."""
+        self.work.current = name
+        self._save()
+        self._restore()
+        self._check()
+
+    def _restore(self):
+        """Fill the lists again and stay on the same line, or on the first one if it is gone."""
+        view, key, tab, f = self.view, self.key, self.tabs.currentIndex(), self.work.faculty
+        exists = {"section": lambda: key in f.groups, "group": lambda: key[2] in f.groups.get(key[:2], ()),
+                  "teacher": lambda: key in f.teachers, "room": lambda: key in f.all_rooms(), None: lambda: False}[view]()
+        if not exists:
+            self.view, self.key = None, None
+        self._fill_lists()
+        w = (self.tree, self.teachers, self.rooms)[tab]
+        if exists and tab == 0:
+            self._open((view, key))
+        elif exists:
+            self.refresh()
+        elif tab == 0 or not w.count():
+            self._open(("section", next(iter(f.groups), None)))
+        else:
+            w.setCurrentRow(0)
+
+    # ---- the two views --------------------------------------------------
+    def show_view(self, i):
+        """0: dashboard, 1: timetables. Each is filled when it comes to the front."""
+        self.setFocus()  # a name still being typed is saved first
+        self.views.button(i).setChecked(True)
+        self.main.setCurrentIndex(i)
+        self.this.setEnabled(i == 1)
+        self._restore() if i else self.dashboard.refresh()
+
+    def _see(self, data):
+        self.show_view(1)
+        self._open(data)
+
+    def _see_teacher(self, tid):
+        self.show_view(1)
+        self.search[1].clear()
+        self.tabs.setCurrentIndex(1)
+        self.teachers.setCurrentRow(next(i for i in range(self.teachers.count()) if self.teachers.item(i).data(Qt.UserRole) == tid))
+        self.teachers.scrollToItem(self.teachers.currentItem())
+
+    def _edit_modules(self):
+        self.dashboard.modules.code = self.key[0]
+        self.dashboard.modules.search.clear()
+        self.dashboard.setCurrentIndex(0)
+        self.show_view(0)
+
+    def _find(self):
+        field = self.search[self.tabs.currentIndex()] if self.main.currentIndex() else self.dashboard.currentWidget().search
+        field.setFocus()
+
     # ---- editing --------------------------------------------------------
     def _save(self):
         try:
@@ -429,73 +501,9 @@ class Window(QMainWindow):
         self.work.faculty.teachers[self.key].unavailable ^= {(day, slot)}
         self._edited()
 
-    # Each of these is called after the data changed: keep it, then show it again.
-    def _formation_changed(self):
+    def _data_changed(self):
+        """The dashboard changed the data; the timetables are filled again when they are shown."""
         self._save()
-        self._fill_tree()
-        self.refresh()
-        self._check()
-
-    def _formation_deleted(self):
-        self._save()
-        self.view, self.key = None, None
-        self._fill_tree()
-        self._open(("formation", None))
-        self._check()
-
-    def add_formation(self):
-        code = new_formation(self, self.work)
-        if code:
-            self.search[0].clear()
-            self._save()
-            self._fill_tree()
-            self._open(("formation", code))
-            self._check()
-
-    def _room_changed(self, name):
-        self.key = name
-        self._save()
-        self._fill_rooms()
-        self.refresh()
-        self._check()
-
-    def _room_deleted(self):
-        row = self.rooms.currentRow()
-        self.view, self.key = None, None
-        self._save()
-        self._fill_rooms()
-        if self.rooms.count():
-            self.rooms.setCurrentRow(max(0, min(row, self.rooms.count() - 1)))
-        else:
-            self._open(("formation", None))
-        self._check()
-
-    def add_room(self):
-        name = new_room(self, self.work)
-        if name:
-            self.search[2].clear()
-            self.view = "room"
-            self._room_changed(name)
-            self.rooms.scrollToItem(self.rooms.currentItem())
-
-    def add_teacher(self):
-        tid = self.work.faculty.new_teacher()
-        self.search[1].clear()
-        self.view, self.key = "teacher", tid
-        self._edited()
-        self.teachers.scrollToItem(self.teachers.currentItem())
-        self.card.name.setFocus()
-        self.card.name.selectAll()
-
-    def _deleted(self):
-        row = self.teachers.currentRow()
-        self.view, self.key = None, None
-        self._save()
-        self._fill_teachers()
-        if self.teachers.count():
-            self.teachers.setCurrentRow(max(0, min(row, self.teachers.count() - 1)))
-        else:
-            self._open(("formation", None))
         self._check()
 
     # ---- generating -----------------------------------------------------
@@ -512,6 +520,7 @@ class Window(QMainWindow):
             return
         self.setFocus()  # a name still being typed is saved first
         self.started, self.length = time.monotonic(), self.duration.currentData()
+        self.computing = self.work.current  # another semester may be on screen when it ends
         self.thread = Planner(self.work.faculty, self.length, self.seeds)
         self.thread.done.connect(self._done)
         self.thread.failed.connect(self._failed)
@@ -527,7 +536,7 @@ class Window(QMainWindow):
         self.progress.setValue(int(1000 * spent / total))
         left = total - spent
         self.doing.setText("Arrêt en cours" if self.thread and self.thread.stop else
-                           f"Encore {int(left) + 1} s" if left > 0 else "Dernières vérifications")
+                           f"{self.computing} : encore {int(left) + 1} s" if left > 0 else "Dernières vérifications")
 
     def stop(self):
         if self.thread:
@@ -536,20 +545,20 @@ class Window(QMainWindow):
 
     def _done(self, plan):
         try:
-            self.work.set_plan(plan)
+            self.work.set_plan(plan, self.computing)
         except OSError as e:
             QMessageBox.warning(self, "Enregistrement impossible", f"Le planning n'est pas enregistré.\n\n{e}")
-        self.refresh()
+        self.refresh() if self.main.currentIndex() else self.dashboard.refresh()
         self._check()
         if plan.loosened:
             names = ", ".join(" ".join(k) for k in plan.loosened)
-            QMessageBox.information(self, "Planning établi", "Aucun chevauchement. Pour ces sections, les échanges de "
+            QMessageBox.information(self, f"Planning établi, {self.computing}", "Aucun chevauchement. Pour ces sections, les échanges de "
                                     f"TD et TP entre groupes ne sont pas tous possibles :\n\n{names}")
 
     def _failed(self, why):
         if why:
-            QMessageBox.warning(self, "Planning impossible", why + "\n\nLe planning précédent est conservé."
-                                if self.work.plan else why)
+            QMessageBox.warning(self, f"Planning impossible, {self.computing}", why + "\n\nLe planning précédent est conservé."
+                                if self.work.semesters[self.computing].plan else why)
 
     def _finished(self):
         self.timer.stop()
@@ -569,23 +578,19 @@ class Window(QMainWindow):
         f = self.work.faculty
         if what == "this":
             return [sh.build(self.work, self.view, self.key)]
-        if what == "formation":
-            return [s for sec in self.work.sections(self.key) if (s := sh.build(self.work, "section", (self.key, sec))).cells]
         keys = {"section": list(f.groups), "group": [(*k, g) for k, groups in f.groups.items() for g in groups],
                 "teacher": sorted(f.teachers, key=lambda t: f.teachers[t].name.casefold()),
                 "room": [self.rooms.item(i).data(Qt.UserRole) for i in range(self.rooms.count())]}[what]
         return [s for s in (sh.build(self.work, what, k) for k in keys) if s.cells]
 
     def export(self, what):
-        if what == "this" and self.view == "formation":  # no timetable on this page: take its sections
-            what = "formation"
         n = len(self.problems)
         if n and not ask(self, "Planning à refaire", f"Le planning actuel a {n} problème{'s' if n > 1 else ''} depuis vos "
                          "modifications. L'exporter quand même ?", "Exporter"):
             return
         names = {"section": "Sections", "group": "Groupes", "teacher": "Enseignants", "room": "Salles"}
         name = names.get(what) or self.title.text().replace(",", "").replace("/", "-")
-        path, _ = QFileDialog.getSaveFileName(self, "Exporter en PDF", f"{name}.pdf", "PDF (*.pdf)")
+        path, _ = QFileDialog.getSaveFileName(self, "Exporter en PDF", f"{name} {self.work.current}.pdf", "PDF (*.pdf)")
         if path:
             self.export_to(path, what)
 
@@ -594,7 +599,7 @@ class Window(QMainWindow):
         try:
             sheets = self.sheets(what)
             if sheets:
-                sh.export_pdf(path, sheets, self.work.made)
+                sh.export_pdf(path, sheets, self.work.made, self.work.current)
             error = None if sheets else "Ce planning est vide."
         except OSError as e:
             error = f"Le fichier ne peut pas être écrit. Est-il ouvert ailleurs ?\n\n{e}"
@@ -617,6 +622,12 @@ def _show_error(kind, error, trace):
 def open_work(path=WORK_FILE):
     """Open the saved work. An unreadable file is kept aside, never overwritten."""
     try:
+        return Work(path)
+    except OldFile:
+        aside = path.with_name(f"work-ancien-{int(time.time())}.json")
+        path.replace(aside)
+        QMessageBox.information(None, "Nouvelle version", "Les enseignants ont maintenant leurs propres modules. L'application repart "
+                                f"des nouvelles données de départ.\n\nL'ancien fichier est conservé :\n{aside}")
         return Work(path)
     except (ValueError, KeyError, TypeError):
         aside = path.with_name(f"work-illisible-{int(time.time())}.json")

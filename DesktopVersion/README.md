@@ -9,14 +9,22 @@ Start: double-click `EmploiDuTemps.bat`. Needs Python 3.11 or later with `PyQt5`
 | `edt/swap.py` | Group swaps for TD and TP |
 | `edt/planner.py` | Week and room planner; the weight of each wish is in `WISHES` |
 | `edt/check.py` | Independent check of the strict rules |
-| `edt/edit.py` | Changes to formations, modules, sections, groups and rooms |
-| `edt/window.py`, `edt/pages.py`, `edt/sheet.py` | Window, data pages, timetable drawing and PDF |
-| `edt/faculty.json` | Starting data, with placeholder teachers |
-| `saved/work.json` | The faculty's edits and the last timetable. Delete it to start over |
+| `edt/edit.py` | Changes to formations, modules, sections, teachers' skills and rooms |
+| `edt/dashboard.py` | Dashboard: modules of S1 and S2, teachers and their modules, rooms |
+| `edt/window.py`, `edt/pages.py`, `edt/sheet.py` | Window, forms, timetable drawing and PDF |
+| `edt/faculty.json` | Starting data of each semester, with placeholder teachers |
+| `edt/semesters.py` | Builds that file; S2 uses last year's S2 modules |
+| `edt/staff.py` | Shares the teaching between 150 placeholder teachers (`TEACHERS` in `semesters.py`) |
+| `edt/store.py` | Saves the semesters |
+| `saved/work.json` | The faculty's edits and the last timetable of each semester. Delete it to start over |
 | `data/` | Collected from the faculty site, **with real teacher names: do not deliver it** |
 
     python -m edt ING1-INFO A       plan without the window
-    python -m edt.data              rebuild edt/faculty.json from data/
+    python -m edt.semesters         rebuild edt/faculty.json from data/
     python tests/test_rules.py      test the planner
     python tests/test_edit.py       test the data changes
+    python tests/test_semesters.py  test the two semesters
     python tests/test_window.py     click through the window
+    cd /d "C:\Users\firefly\Desktop\LALA js1\DesktopVersion"
+    python -m edt.window
+    del saved\work.json

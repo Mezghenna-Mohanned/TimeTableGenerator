@@ -284,7 +284,7 @@ class SheetView(QWidget):
                 self.slot_clicked.emit(*spot)
 
 
-def export_pdf(path, sheets, made, progress=lambda n: None):
+def export_pdf(path, sheets, made, semester):
     """One landscape A4 page per timetable. Raises OSError if the file cannot be written."""
     with open(path, "ab"):  # QPdfWriter stays silent when the file is open in a PDF reader
         pass
@@ -307,7 +307,7 @@ def export_pdf(path, sheets, made, progress=lambda n: None):
         p.drawText(QRectF(0, 0, wide, 30), Qt.AlignVCenter, sheet.title)
         p.setFont(font(12))
         p.setPen(QColor(SOFT))
-        p.drawText(QRectF(0, 0, wide, 30), Qt.AlignVCenter | Qt.AlignRight, f"USTHB, Faculté d'Informatique. Établi le {made}")
+        p.drawText(QRectF(0, 0, wide, 30), Qt.AlignVCenter | Qt.AlignRight, f"USTHB, Faculté d'Informatique. {semester}. Établi le {made}")
         p.translate(0, 40)
         room = high - 40
         need = natural_height(sheet)
@@ -318,5 +318,4 @@ def export_pdf(path, sheets, made, progress=lambda n: None):
         else:
             draw(p, sheet, wide, min(room, need * 1.25))
         p.restore()
-        progress(i + 1)
     p.end()

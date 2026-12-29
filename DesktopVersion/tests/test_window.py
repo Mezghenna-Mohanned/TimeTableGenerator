@@ -1,4 +1,4 @@
-"""Run: python tests/test_window.py [donnees]   Clicks through the window, on a temporary copy of the data."""
+"""Run: python tests/test_window.py [donnees|semestres|enseignants]   Clicks through the window, on a temporary copy of the data."""
 import sys
 import tempfile
 import time
@@ -44,103 +44,274 @@ def click(b):
     QTest.mouseClick(b, Qt.LeftButton)
 
 
+def put(name=None, numbers=(), online=None, code=None):
+    """Fill in a small form."""
+    def fill(d):
+        fields = d.findChildren(QLineEdit, options=Qt.FindDirectChildrenOnly)
+        for field, text in zip(fields, [x for x in (code, name) if x is not None]):
+            field.setText(text)
+        for box, n in zip(d.findChildren(QSpinBox, options=Qt.FindDirectChildrenOnly), numbers):
+            box.setValue(n)
+        if online is not None:
+            d.findChild(QCheckBox).setChecked(online)
+    return fill
+
+
+def press(text, on):
+    click(next(b for b in on.findChildren(win.QPushButton) if b.text() == text and b.isVisible()))
+
+
 def editor(w, done):
-    """Formations, modules, sections, groups and rooms."""
-    f, seen = w.work.faculty, []
-
-    def put(name=None, numbers=(), online=None, code=None):
-        def fill(d):
-            fields = d.findChildren(QLineEdit, options=Qt.FindDirectChildrenOnly)
-            for field, text in zip(fields, [x for x in (code, name) if x is not None]):
-                field.setText(text)
-            for box, n in zip(d.findChildren(QSpinBox, options=Qt.FindDirectChildrenOnly), numbers):
-                box.setValue(n)
-            if online is not None:
-                d.findChild(QCheckBox).setChecked(online)
-        return fill
-
-    def press(text, on=None):
-        click(next(b for b in (on or w.formation).findChildren(win.QPushButton) if b.text() == text))
+    """The dashboard: formations, modules, sections and rooms."""
+    f, g = (x.faculty for x in w.work.semesters.values())
+    seen, board = [], w.dashboard
+    w.show_view(1)
     w._open(("section", ("ING1-INFO", "A")))
     click(w.modify)
-    page = w.formation
-    assert w.view == "formation" and page.modules.rowCount() == 6 and page.sections.rowCount() == 4 and not page.module_edit.isEnabled()
-    n, start = len(f.sessions), len(w.problems)
+    page = board.modules
+    p1, p2 = page.panels
+    assert w.main.currentIndex() == 0 and page.code == "ING1-INFO" and p1.modules.rowCount() == 6 and p2.modules.rowCount() == 7
+    assert p1.sections.rowCount() == 4 and not p1.module_edit.isEnabled() and p2.note.isVisible() and not p1.note.isVisible()
+    n, m, start, hint = len(f.sessions), len(g.sessions), len(w.problems), p1.hint.text()
+
+    def hours(panel, row, column):
+        return panel.modules.cellWidget(row, column).findChild(QSpinBox)
+    hours(p1, 0, 2).setValue(2)  # one more TD of Algebre: 16 groups
+    assert len(f.sessions) == n + 16 and len(g.sessions) == m and len(w.problems) == start + 16 and p1.modules.item(0, 4).text() == "3"
+    hours(p2, 0, 1).setValue(2)  # one more lecture in S2 only: 4 sections
+    assert len(f.sessions) == n + 16 and len(g.sessions) == m + 4 and len(w.problems) == start + 16
+    hours(p1, 0, 2).setValue(1)
+    hours(p2, 0, 1).setValue(1)
+    assert (len(f.sessions), len(g.sessions), len(w.problems)) == (n, m, start) and p1.hint.text() == hint
+    done("changer le nombre de séances, S1 et S2 séparés")
     answer("Ajouter", seen, put("Anglais technique", (1, 1, 0)))
-    press("Ajouter un module")
-    assert page.modules.rowCount() == 7 and len(f.sessions) == n + 20 and len(w.problems) == start + 20 and str(w.work.unassigned("ING1-INFO")) in page.hint.text()
+    press("Ajouter un module", p1)
+    assert p1.modules.rowCount() == 7 and len(f.sessions) == n + 20 and len(w.problems) == start + 20 and "Anglais technique (20)" in p1.hint.text()
     answer("Ajouter", seen, put("anglais  TECHNIQUE", (1, 1, 0)))
-    press("Ajouter un module")
-    assert "existe déjà" in seen[-1] and page.modules.rowCount() == 7
-    page.modules.selectRow(6)
+    press("Ajouter un module", p1)
+    assert "existe déjà" in seen[-1] and p1.modules.rowCount() == 7
+    p1.modules.selectRow(6)
     answer("Enregistrer", seen, put("Anglais", (1, 0, 0), True))
-    click(page.module_edit)
-    assert page.modules.item(6, 0).text() == "Anglais" and page.modules.item(6, 1).text() == "1 en ligne" and len(f.sessions) == n + 4
-    page.modules.selectRow(0)
-    first = page.modules.item(0, 0).text()
+    click(p1.module_edit)
+    assert p1.modules.item(6, 0).text() == "Anglais  (en ligne)" and len(f.sessions) == n + 4 and p1.hint.text() == hint
+    p1.modules.selectRow(0)
+    first = p1.modules.item(0, 0).text()
     answer("Annuler", seen)
-    click(page.module_delete)
-    assert first in seen[-1] and page.modules.rowCount() == 7
+    click(p1.module_delete)
+    assert first in seen[-1] and p1.modules.rowCount() == 7
     answer("Supprimer", seen)
-    click(page.module_delete)
-    assert page.modules.rowCount() == 6 and first not in [m["name"] for m in f.formations["ING1-INFO"]["modules"]]
+    click(p1.module_delete)
+    assert p1.modules.rowCount() == 6 and first not in [m["name"] for m in f.formations["ING1-INFO"]["modules"]] and p2.modules.rowCount() == 7
     done("modules : ajouter, refuser un doublon, modifier, supprimer")
 
     answer("Ajouter", seen, put("E", (3,)))
-    press("Ajouter une section")
-    assert f.groups["ING1-INFO", "E"] == ["G1", "G2", "G3"] and page.sections.rowCount() == 5
-    page.sections.selectRow(4)
+    press("Ajouter une section", p1)
+    assert f.groups["ING1-INFO", "E"] == ["G1", "G2", "G3"] and p1.sections.rowCount() == 5 and p2.sections.rowCount() == 4
+    p1.sections.selectRow(4)
     answer("Enregistrer", seen, put("F", (2,)))
-    click(page.section_edit)
+    click(p1.section_edit)
     assert f.groups["ING1-INFO", "F"] == ["G1", "G2"] and ("ING1-INFO", "E") not in f.groups
-    page.sections.selectRow(4)
-    click(page.see)
-    assert w.view == "section" and w.key == ("ING1-INFO", "F") and w.tree.currentItem().text(0) == "Section F"
-    click(w.modify)
-    page.sections.selectRow(0)
+    p1.sections.selectRow(0)
     answer("Supprimer", seen)
-    click(page.section_delete)
-    assert ("ING1-INFO", "A") not in f.groups
+    click(p1.section_delete)
+    assert ("ING1-INFO", "A") not in f.groups and ("ING1-INFO", "A") in g.groups
+    click(page.see)  # the section on screen before is gone
+    assert w.main.currentIndex() == 1 and w.view == "section" and w.key == ("ING1-INFO", "B") and w.tree.currentItem().text(0) == "Section B"
+    w.show_view(0)
     done("sections et groupes")
 
     count = len(f.formations)
     answer("Créer", seen, put("Essai", (2,), code="ESSAI"))
-    click(w.new[0])
-    assert w.key == "ESSAI" and len(f.formations) == count + 1 and f.formations["ESSAI"]["year"] == 2
+    click(page.new)
+    assert page.code == "ESSAI" and len(f.formations) == count + 1 and f.formations["ESSAI"]["year"] == 2 and "ESSAI" in g.formations
     answer("Ajouter", seen, put("A", (2,)))
-    press("Ajouter une section")
+    press("Ajouter une section", p1)
     answer("Ajouter", seen, put("Réseaux", (1, 1, 1)))
-    press("Ajouter un module")
+    press("Ajouter un module", p1)
     assert sum(s.formation == "ESSAI" for s in f.sessions) == 5
     answer("Enregistrer", seen, put("Essai 2", (3,)))
-    press("Modifier la formation")
-    assert w.title.text() == "Essai 2" and w.tree.currentItem().text(0) == "Essai 2"
-    w._open(("formation", "M1-IL"))
+    click(page.edit)
+    assert page.title.text() == "Essai 2" and page.tree.currentItem().text(0) == "Essai 2" and g.formations["ESSAI"]["name"] == "Essai 2"
+    page.refresh("M2-IL")
+    assert p2.absent.isVisible() and not p2.body.isVisible()
+    click(p2.bring)
+    assert p2.body.isVisible() and p2.sections.rowCount() == p1.sections.rowCount() and "M2-IL" in g.formations
+    page.refresh("M1-IL")
     answer("Supprimer", seen)
-    press("Supprimer la formation")
-    assert "M1-IL" not in f.formations and w.view == "formation"
+    click(page.kill)
+    assert "M1-IL" not in f.formations and "M1-IL" not in g.formations and page.code in f.formations
+    page.search.setText("mécanique du")  # by module
+    found = {i.data(0, Qt.UserRole) for i in page._items() if not i.isHidden()}
+    assert found == {c for x in (f, g) for c, y in x.formations.items() if any("mécanique du" in m["name"].casefold() for m in y["modules"])} != set()
+    page.search.clear()
     done("formations")
 
-    w.tabs.setCurrentIndex(2)
-    rooms = w.rooms.count()
+    board.setCurrentIndex(2)
+    rooms, card = board.rooms, board.rooms.card
+    count = rooms.table.rowCount()
+    assert count == len(f.all_rooms()) and str(count) in rooms.count.text()
     answer("Créer", seen, put("Labo 9"))
-    click(w.new[2])
-    assert w.key == "Labo 9" and w.rooms.count() == rooms + 1 and "Labo 9" in f.td_rooms and not w.room.save.isEnabled()
-    w.room.kind.setCurrentIndex(w.room.kind.findData("TP"))
-    w.room.name.setText("109t")
-    click(w.room.save)
-    assert "existe déjà" in w.room.error.text() and w.key == "Labo 9"
-    w.room.name.setText("Labo 10")
-    click(w.room.save)
-    assert w.key == "Labo 10" and "Labo 10" in f.tp_rooms and "Labo 9" not in f.all_rooms() and w.rooms.currentItem().data(Qt.UserRole) == "Labo 10"
-    w.rooms.setCurrentRow([w.rooms.item(i).data(Qt.UserRole) for i in range(w.rooms.count())].index("109T"))
-    w.room.groups.setValue(6)
-    click(w.room.save)
-    assert f.seats["109T"] == 6
+    click(rooms.new)
+    assert card.room == "Labo 9" and rooms.table.rowCount() == count + 1 and "Labo 9" in f.td_rooms and "Labo 9" in g.td_rooms and not card.save.isEnabled()
+    card.kind.setCurrentIndex(card.kind.findData("TP"))
+    card.name.setText("109t")
+    click(card.save)
+    assert "existe déjà" in card.error.text() and card.room == "Labo 9"
+    card.name.setText("Labo 10")
+    click(card.save)
+    assert card.room == "Labo 10" and "Labo 10" in f.tp_rooms and "Labo 9" not in f.all_rooms() and rooms.table.item(rooms.table.currentRow(), 0).text() == "Labo 10"
+    rooms.search.setText("109T")
+    rooms.table.selectRow(rooms._names().index("109T"))
+    card.groups.setValue(6)
+    click(card.save)
+    assert f.seats["109T"] == g.seats["109T"] == 6 and card.room == "109T"
     answer("Supprimer", seen)
-    press("Supprimer cette salle", w.room)
+    press("Supprimer cette salle", card)
     assert "109T" not in f.all_rooms() and "séance" in seen[-1] and any("Salle supprimée" in x for x in w.problems)
+    rooms.search.clear()
     done("salles")
+    board.setCurrentIndex(1)
+    if f.sessions and w.work.missing():
+        fix_waiting(w, seen)
+    done("compléter les séances sans enseignant")
+
+
+def fix_waiting(w, seen):
+    page = w.dashboard.teachers
+    before = len(w.work.missing())
+    assert page.bar.isVisible() and f"{before} séances au S1" in page.waiting.text()
+    answer("OK", seen)
+    click(page.fix)
+    left = w.work.missing()
+    assert len(left) < before and "Générez" in seen[-1] and page.bar.isVisible() == any(s.missing() for s in w.work.semesters.values())
+    print("  ", before, "séances sans enseignant, puis", len(left))
+
+
+def staff(w, done):
+    """The teachers page of the dashboard."""
+    (s1, a), (s2, b) = ((n, x.faculty) for n, x in w.work.semesters.items())
+    seen, page = [], w.dashboard.teachers
+    w.show_view(0)
+    w.dashboard.setCurrentIndex(1)
+    card = page.card
+    assert page.table.rowCount() == 150 and "150" in page.count.text() and not page.bar.isVisible()
+
+    def shown():
+        return [t for i, t in enumerate(page._ids()) if not page.table.isRowHidden(i)]
+    page.kind.setCurrentIndex(page.kind.findText("TP seulement"))
+    assert len(shown()) >= 15 and all(a.teachers[t].types == ["TP"] for t in shown())
+    page.kind.setCurrentIndex(0)
+    page.search.setText("analyse 1")
+    assert shown() and all(any("Analyse 1".casefold() in m.casefold() for f in (a, b) for m in f.teachers[t].modules) for t in shown())
+    page.search.clear()
+    page.table.sortItems(3, Qt.DescendingOrder)  # the busiest first, as numbers
+    loads = [page.table.item(i, 3).data(Qt.DisplayRole) for i in range(150)]
+    assert loads == sorted(loads, reverse=True)
+    done("chercher, filtrer, trier")
+    page.table.selectRow(5)
+    tid = card.id
+    assert tid == page._ids()[5] and [card.lists[s1].item(i).text().split("  (")[0] for i in range(card.lists[s1].count())] == a.teachers[tid].modules
+    mine = [s for s in a.sessions if s.teacher == tid]
+    module = mine[0].name
+    row = a.teachers[tid].modules.index(module)
+    card.lists[s1].setCurrentRow(row)
+    answer("Annuler", seen)
+    click(card.remove[s1])
+    assert module in a.teachers[tid].modules and "n'auront plus d'enseignant" in seen[-1]
+    card.lists[s1].setCurrentRow(row)
+    answer("Retirer", seen)
+    click(card.remove[s1])
+    lost = [s for s in mine if s.name == module]
+    assert module not in a.teachers[tid].modules and all(s.teacher is None for s in lost) and card.id == tid and page.bar.isVisible()
+    page.table.selectRow(page._ids().index(tid))
+    card.pick[s1].setEditText("pas un module")
+    answer("OK", seen)
+    click(card.add[s1])
+    assert "Aucun module" in seen[-1]
+    card.pick[s1].setEditText(module.upper())
+    click(card.add[s1])
+    assert module in a.teachers[tid].modules and card.pick[s1].currentText() == ""
+    fix_waiting(w, seen)
+    assert not w.work.missing()
+    done("modules d'un enseignant")
+    kind = next(k for k in a.teachers[tid].types)
+    answer("Annuler", seen)
+    QTest.mouseClick(card.types[kind], Qt.LeftButton, pos=QPoint(6, card.types[kind].height() // 2))
+    assert kind in a.teachers[tid].types and card.types[kind].isChecked()
+    answer("Retirer", seen)
+    QTest.mouseClick(card.types[kind], Qt.LeftButton, pos=QPoint(6, card.types[kind].height() // 2))
+    assert kind not in a.teachers[tid].types and kind not in b.teachers[tid].types
+    fix_waiting(w, seen)
+    done("types donnés")
+    click(page.new)
+    new = card.id
+    assert new == "T151" and page.table.rowCount() == 151 and card.name.hasSelectedText()
+    QTest.keyClicks(card.name, "Nouveau nom")
+    QTest.keyClick(card.name, Qt.Key_Return)
+    assert a.teachers[new].name == b.teachers[new].name == "Nouveau nom"
+    press("Planning et disponibilités", card)
+    assert w.main.currentIndex() == 1 and w.view == "teacher" and w.key == new and w.title.text() == "Nouveau nom"
+    w.show_view(0)
+    busy = max((t for t in a.teachers), key=lambda t: sum(s.teacher == t for s in a.sessions))
+    page._select(busy)
+    answer("Annuler", seen)
+    click(card.kill)
+    assert busy in a.teachers
+    answer("Supprimer", seen)
+    click(card.kill)
+    assert busy not in a.teachers and busy not in b.teachers and card.id in a.teachers and w.work.missing()
+    fix_waiting(w, seen)
+    w.show_view(1)
+    assert w.view != "teacher" or w.key in a.teachers
+    done("nouvel enseignant, supprimer")
+
+
+def semesters(w, done):
+    """The switch, and what each semester keeps for itself."""
+    s1, s2 = list(w.work.semesters)
+    a, b = (w.work.semesters[n].faculty for n in (s1, s2))
+    w.show_view(1)
+    w._open(("group", ("ING1-INFO", "A", "G2")))
+    plan = w.work.plan
+    w.semester.setCurrentText(s2)
+    assert w.work.current == s2 and w.view == "group" and w.key == ("ING1-INFO", "A", "G2") and w.stack.currentIndex() == 1
+    assert w.tree.currentItem().text(0) == "G2" and not w.pdf.isEnabled() and w.state.text() == ""
+    assert w.go.text() == "Générer le S2"
+    done("changer de semestre")
+    click(w.go)
+    assert w.computing == s2
+    QTest.qWait(300)
+    w.semester.setCurrentText(s1)  # leave while it is computing
+    assert w.stack.currentIndex() == 0 and s2 in w.doing.text() and w.go.text() == "Générer le S1"
+    w.show_view(0)  # and look at the dashboard when it ends
+    until(lambda: w.thread is None)
+    assert w.work.semesters[s1].plan is plan and w.work.semesters[s2].plan and w.problems == []
+    w.show_view(1)
+    w._open(("section", ("M2-IL", "A")))
+    w.semester.setCurrentText(s2)  # no second year of Master in S2
+    assert w.view == "section" and w.key[0] in b.formations and "Aucun chevauchement" in w.state.text()
+    done("calcul d'un semestre pendant qu'on regarde l'autre")
+    w.tabs.setCurrentIndex(1)
+    tid = w.key
+    w.card.name.setText("Nom partagé")
+    w.card.name.editingFinished.emit()
+    w.semester.setCurrentText(s1)
+    assert w.view == "teacher" and w.key == tid and w.title.text() == "Nom partagé" == a.teachers[tid].name
+    w.tabs.setCurrentIndex(2)
+    w.semester.setCurrentText(s2)
+    assert w.view == "room" and w.key in b.all_rooms()
+    done("enseignants et salles")
+    w._open(("section", ("ING1-INFO", "A")))
+    import pymupdf
+    path = Path(tempfile.mkdtemp()) / "s2.pdf"
+    w.export_to(str(path), "section")
+    doc = pymupdf.open(path)
+    assert len(doc) == 50 and s2 in doc[0].get_text(), len(doc)  # 54 sections, 4 without modules yet
+    doc.close()
+    done("PDF du S2")
+    again = Work(w.work.path)
+    assert again.current == s2 and all(again.semesters[n].plan for n in (s1, s2))
+    done("les deux semestres enregistrés")
 
 
 def main():
@@ -161,7 +332,9 @@ def main():
         print("ok ", what)
     w = open_window()
     f = w.work.faculty
-    assert not w.pdf.isEnabled() and w.stack.currentIndex() == 1
+    assert not w.pdf.isEnabled() and w.main.currentIndex() == 0 and w.go.text() == "Générer le S1"
+    click(w.views.button(1))
+    assert w.stack.currentIndex() == 1
     click(w.go)
     assert not w.go.isEnabled()
     QTest.qWait(3000)
@@ -176,6 +349,16 @@ def main():
     assert w.work.plan and w.problems == [] and w.stack.currentIndex() == 0 and "Aucun chevauchement" in w.state.text()
     done("générer")
 
+    if "enseignants" in sys.argv:
+        staff(w, done)
+        click(w.go)
+        until(lambda: w.thread is None)
+        assert w.problems == [], w.problems[:5]
+        done("régénérer")
+        return w.close()
+    if "semestres" in sys.argv:
+        semesters(w, done)
+        return w.close()
     if "donnees" in sys.argv:  # only the data pages
         editor(w, done)
         click(w.go)
@@ -254,9 +437,12 @@ def main():
     done("maximum impossible expliqué, ancien planning gardé")
 
     count = w.teachers.count()
-    click(w.new[1])
-    new = w.key
-    assert w.teachers.count() == count + 1 and new not in (tid,) and w.card.table.rowCount() == 0
+    w.show_view(0)
+    w.dashboard.setCurrentIndex(1)
+    click(w.dashboard.teachers.new)
+    new = w.dashboard.teachers.card.id
+    press("Planning et disponibilités", w.dashboard.teachers.card)
+    assert w.key == new and w.teachers.count() == count + 1 and new not in (tid,) and w.card.table.rowCount() == 0
 
     def fill():
         d = QApplication.activeModalWidget()
@@ -281,14 +467,15 @@ def main():
     assert any(c.lines[0] == win.sh.NOBODY and c.kind == "TD" for c in w.sheet.sheet.cells)
     w.select("teacher", tid)
     w._fill_teachers()
-    mine = sum(s.teacher == tid for s in f.sessions)
+    w.show_view(0)
+    w.dashboard.teachers._select(tid)
+    mine = sum(s.teacher == tid for x in w.work.semesters.values() for s in x.faculty.sessions)
     seen = []
-    answer("Annuler", seen)
-    click(w.card.kill)
-    assert tid in f.teachers and f"{mine} séances" in seen[0]
     answer("Supprimer", seen)
-    click(w.card.kill)
-    assert tid not in f.teachers and w.key in f.teachers
+    click(w.dashboard.teachers.card.kill)
+    assert tid not in f.teachers and f"{mine} séances" in seen[0]
+    w.show_view(1)
+    assert w.key in f.teachers
     done("retirer, supprimer")
     click(w.go)
     until(lambda: w.thread is None)
@@ -329,6 +516,10 @@ def main():
     answer("OK", seen)
     assert win.open_work(path).plan is None and "conservé" in seen[0] and list(folder.glob("work-illisible-*"))
     done("fichier abîmé")
+    path.write_text('{"faculty": {}, "plan": null}', encoding="utf-8")
+    answer("OK", seen)
+    assert win.open_work(path).plan is None and "conservé" in seen[1] and list(folder.glob("work-ancien-*"))
+    done("fichier de l'ancienne version")
 
 
 if __name__ == "__main__":

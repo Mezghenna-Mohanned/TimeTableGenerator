@@ -1,4 +1,4 @@
-"""python -m edt [formation section] [--seconds 60]
+"""python -m edt [formation section] [--seconds 60] [--semester "S2 2026-2027"]
 
 Command line version of the window: plan the whole faculty, check it, save it to output/plan.json and print one section.
 """
@@ -40,8 +40,10 @@ def main():
     p.add_argument("formation", nargs="?", default="ING1-INFO")
     p.add_argument("section", nargs="?", default="A")
     p.add_argument("--seconds", type=float, default=60)
+    work = Work()
+    p.add_argument("--semester", choices=work.semesters, default=work.current)
     a = p.parse_args()
-    f = Work().faculty
+    f = work.semesters[a.semester].faculty
     if (a.formation, a.section) not in f.groups:
         p.error("section inconnue. Choix : " + ", ".join(" ".join(k) for k in f.groups))
     try:
