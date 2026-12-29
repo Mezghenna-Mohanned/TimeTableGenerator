@@ -1,16 +1,3 @@
-"""Week planner: give every piece of work a day and a slot, then a room.
-
-A piece is what moves as one block. How tight the pieces are depends on the year of study:
-    year 1      a whole swap (two rows, back to back)
-    year 2      one row (the groups study side by side); its partner row is wanted next to it
-    year 3+     one session
-A lecture is always a piece of its own. If a section cannot be placed, only that section is
-loosened by one step, and the result says so.
-
-Strict rules hold at every moment, because a piece only ever moves to a place where they do.
-Wishes are costs. The cost of a person is x + x*x/8, so a bad week weighs more than two
-average ones: the worst schedules are repaired first, which is what makes the result fair.
-"""
 import math
 import random
 import time
@@ -23,17 +10,25 @@ from .swap import rows_of
 
 DAYS, SLOTS = 6, 5
 FULL = (1 << SLOTS) - 1
+LATE = 1 << SLOTS - 1
+HOME = 2 * SLOTS
+CLOSED = {1: (0,)}
+GOOD_DAYS = 4
 WISHES = {
-    "gap": 4.0,            # empty slot between two sessions of a group
-    "over": 8.0,           # fifth session in one day
-    "single": 3.0,         # coming for one session only
-    "end": (0, 0, 0, 1.0, 3.0),  # a day that ends in slot 1..5
-    "order": 1.0,          # TD or TP after a lecture on the same day
-    "same_day": 4.0,       # two lectures of one module on the same day
-    "partner": 3.0,        # swap rows that are not back to back (year 2)
-    "teacher": 0.4,        # weight of a teacher compared with a group
+    "gap": 4.0,
+    "over": 8.0,
+    "single": 3.0,
+    "end": (0, 0, 0, 1.0, 3.0),
+    "order": 2.0,
+    "same_day": 4.0,
+    "extra_day": 18.0,
+    "after_late": 8.0,
+    "second_late": 8.0,
+    "home_day": 1.0,
+    "partner": 4.0,
+    "teacher": 0.4,
     "teacher_gap": 2.0,
-    "teacher_day": 1.0,    # each day a teacher has to come
+    "teacher_day": 1.0,
     "teacher_single": 1.5,
     "teacher_over": 4.0,
 }
@@ -43,7 +38,7 @@ class Cancelled(Exception):
     pass
 
 
-_stop = None  # shared event, set in the worker processes
+_stop = None
 
 
 def _check_stop():
@@ -62,46 +57,53 @@ class NoSolution(Exception):
 
 @dataclass
 class Plan:
-    placed: dict  # session id -> (day, slot, room or None)
-    free_days: dict  # (formation, section) -> [day]
+    placed: dict
+    free_days: dict
     cost: float
-    loosened: dict = field(default_factory=dict)  # sections that lost part of their swaps
+    loosened: dict = field(default_factory=dict)
+
+
+def gaps_in(bits):
+    used = [i for i in range(SLOTS) if bits >> i & 1]
+    return used[-1] - used[0] + 1 - len(used) if used else 0
 
 
 def day_tables(w):
-    """Cost of a day, indexed by busy slots (5 bits) + lecture slots (5 bits)."""
     group, teacher = [], []
-    for key in range(1 << 2 * SLOTS):
-        busy, lecture = key & FULL, key >> SLOTS
+    for key in range(1 << 3 * SLOTS):
+        busy, lecture, home = key & FULL, key >> SLOTS & FULL, key >> HOME
         used = [i for i in range(SLOTS) if busy >> i & 1]
         g = t = 0.0
         if used:
-            gaps = used[-1] - used[0] + 1 - len(used)
+            gaps = gaps_in(busy)
             first = next((i for i in range(SLOTS) if lecture >> i & 1), SLOTS)
             late = sum(i > first and not lecture >> i & 1 for i in used)
             g = (w["gap"] * gaps + w["over"] * (len(used) > 4) + w["single"] * (len(used) == 1)
                  + w["end"][used[-1]] + w["order"] * late)
             t = (w["teacher_gap"] * gaps + w["teacher_day"] + w["teacher_single"] * (len(used) == 1)
                  + w["teacher_over"] * (len(used) > 4))
+        if home:
+            g += w["home_day"] + w["gap"] * gaps_in(home) + w["end"][home.bit_length() - 1]
         group.append(g)
         teacher.append(t)
     return group, teacher
 
 
 class Week:
-    """The state of the search: where each piece stands and what everybody's days look like."""
-
     def __init__(self, faculty, seed, level, wishes=None):
         self.f, self.rng = faculty, random.Random(seed)
         self.w = {**WISHES, **(wishes or {})}
         self.group_table, self.teacher_table = day_tables(self.w)
         self.people, self.days, self.table, self.weight = {}, [], [], []
         self.sections = list(faculty.groups)
-        self.pieces = []  # {rows, section, variants, rooms}
+        self.pieces = []
         self.partner = {}
         for k in self.sections:
             for g in faculty.groups[k]:
                 self._person(("group", *k, g), self.group_table, 1.0)
+        self.group_count = len(self.table)
+        self.come = [0] * self.group_count
+        self.late = [0] * self.group_count
         for t in faculty.teachers.values():
             p = self._person(("teacher", t.id), self.teacher_table, self.w["teacher"])
             for day, slot in t.unavailable:
@@ -113,16 +115,15 @@ class Week:
             by_section[s.formation, s.section].append(s)
         for k in self.sections:
             self._cut(k, by_section[k], level[k], seed)
-        self.at = [None] * len(self.pieces)  # (day, slot, variant)
+        self.at = [None] * len(self.pieces)
         self.owners = defaultdict(list)
         for i, piece in enumerate(self.pieces):
             for p, _, _ in piece["variants"][0]:
                 self.owners[p].append(i)
         self._twins()
-        # pieces per section and day: a section never opens its sixth day, so one always stays free
         self.busy_days = {k: [0] * DAYS for k in self.sections}
+        self.home_days = {k: [0] * DAYS for k in self.sections}
 
-    # ---- building -------------------------------------------------------
     def _person(self, name, table, weight):
         if name not in self.people:
             self.people[name] = len(self.table)
@@ -132,7 +133,6 @@ class Week:
         return self.people[name]
 
     def _limits(self):
-        """Rooms available per slot. Lecture rooms are counted by minimum size."""
         f = self.f
         top = max(map(len, f.groups.values()))
         self.limit = [len(f.td_rooms), len(f.tp_rooms)]
@@ -140,7 +140,6 @@ class Week:
         self.rooms = [[0] * len(self.limit) for _ in range(DAYS * SLOTS)]
 
     def _demand(self, row):
-        """[(room counter, rooms wanted)] for the sessions of one slot."""
         need = Counter()
         for s in row:
             if s.online or s.formation in self.f.own_room:
@@ -164,10 +163,14 @@ class Week:
                         m = out[self.people[name]]
                         m[0] |= 1 << i
                         m[1] |= (not s.group) << i
-            return [(p, busy, busy | lec << SLOTS) for p, (busy, lec) in out.items()]
+            return [(p, busy, busy << HOME if online and p < self.group_count else busy | lec << SLOTS)
+                    for p, (busy, lec) in out.items()]
+        online = rows[0][0].online
+        closed = () if online else CLOSED.get(self.f.year(k[0]), ())
         orders = [rows, rows[::-1]] if len(rows) == 2 else [rows]
         self.pieces.append({"section": k, "orders": orders, "variants": [masks(o) for o in orders],
-                            "rooms": [[self._demand(r) for r in o] for o in orders], "length": len(rows)})
+                            "rooms": [[self._demand(r) for r in o] for o in orders], "length": len(rows),
+                            "online": online, "days": [d for d in range(DAYS) if d not in closed]})
         return len(self.pieces) - 1
 
     def _cut(self, k, sessions, level, seed):
@@ -188,7 +191,6 @@ class Week:
                     self.partner[ids[0]], self.partner[ids[1]] = ids[1], ids[0]
 
     def _twins(self):
-        """Lectures of the same module should fall on different days."""
         same = defaultdict(list)
         for i, piece in enumerate(self.pieces):
             s = piece["orders"][0][0][0]
@@ -196,13 +198,16 @@ class Week:
                 same[piece["section"], s.module].append(i)
         self.twins = {i: [j for j in g if j != i] for g in same.values() for i in g if len(g) > 1}
 
-    # ---- moving ---------------------------------------------------------
     def fits(self, i, day, slot, v):
         piece = self.pieces[i]
         if slot + piece["length"] > SLOTS:
             return False
         used = self.busy_days[piece["section"]]
-        if not used[day] and used.count(0) == 1:
+        if piece["online"]:
+            if used[day]:
+                return False
+        elif (self.home_days[piece["section"]][day] or day not in piece["days"]
+              or not used[day] and used.count(0) == 1):
             return False
         days = self.days
         for p, busy, _ in piece["variants"][v]:
@@ -219,15 +224,36 @@ class Week:
         return True
 
     def flip(self, i, day, slot, v, sign):
-        """Put (sign 1) or take away (sign -1) a piece; returns the change of cost."""
         piece, days, change = self.pieces[i], self.days, 0.0
-        self.busy_days[piece["section"]][day] += sign
-        mask = 1023
+        (self.home_days if piece["online"] else self.busy_days)[piece["section"]][day] += sign
+        groups, come = self.group_count, self.come
+        extra, after, second = self.w["extra_day"], self.w["after_late"], self.w["second_late"]
         for p, _, key in piece["variants"][v]:
             d, table = p * DAYS + day, self.table[p]
             old = days[d]
             days[d] = new = old ^ key << slot
-            step = table[new & mask] - table[old & mask]
+            step = table[new] - table[old]
+            if p < groups:
+                here, there = old & FULL, new & FULL
+                if here and not there:
+                    if come[p] > GOOD_DAYS:
+                        step -= extra
+                    come[p] -= 1
+                    if day and days[d - 1] & LATE:
+                        step -= after
+                elif there and not here:
+                    come[p] += 1
+                    if come[p] > GOOD_DAYS:
+                        step += extra
+                    if day and days[d - 1] & LATE:
+                        step += after
+                if (here ^ there) & LATE:
+                    more = 1 if there & LATE else -1
+                    if max(self.late[p], self.late[p] + more) > 1:
+                        step += more * second
+                    self.late[p] += more
+                    if day < DAYS - 1 and days[d + 1] & FULL:
+                        step += more * after
             if step:
                 x = self.penalty[p]
                 self.penalty[p] = y = x + step
@@ -259,11 +285,10 @@ class Week:
         return self.flip(i, *place, -1)
 
     def blockers(self, i, day, slot, v):
-        """Pieces that share a person with piece i at that place."""
         found = set()
         for p, busy, _ in self.pieces[i]["variants"][v]:
             m = busy << slot
-            if self.days[p * DAYS + day] & m:
+            if self.days[p * DAYS + day] & (m | m << HOME):
                 for j in self.owners[p]:
                     a = self.at[j]
                     if a and a[0] == day and j != i:
@@ -272,7 +297,6 @@ class Week:
                             found.add(j)
         return found
 
-    # ---- 1. first complete week ----------------------------------------
     def build(self, patience=3000):
         rng = self.rng
         load = Counter()
@@ -288,7 +312,7 @@ class Week:
         while queue:
             i = queue.pop()
             piece = self.pieces[i]
-            spots = [(d, s, v) for d in range(DAYS)
+            spots = [(d, s, v) for d in piece["days"]
                      for s in range(SLOTS - piece["length"] + 1) for v in range(len(piece["variants"]))]
             best = None
             for spot in spots:
@@ -308,10 +332,13 @@ class Week:
                 worst = max(history, key=history.get)
                 raise NoSolution(self._why(worst), self.pieces[worst]["section"])
             options = []
-            used = self.busy_days[piece["section"]]
+            used, home = self.busy_days[piece["section"]], self.home_days[piece["section"]]
             for spot in spots:
                 out = self.blockers(i, *spot)
-                if not used[spot[0]] and used.count(0) == 1:  # a sixth day: empty another one first
+                if (used if piece["online"] else home)[spot[0]]:
+                    out |= {j for j in self._of(piece["section"]) if self.at[j] and self.at[j][0] == spot[0]
+                            and self.pieces[j]["online"] != piece["online"]}
+                if not piece["online"] and not used[spot[0]] and used.count(0) == 1:
                     day = min((d for d in range(DAYS) if used[d]), key=used.__getitem__)
                     out |= {j for j in self._of(piece["section"]) if self.at[j] and self.at[j][0] == day}
                 options.append((sum(self.pieces[j]["length"] + 2 * history[j] for j in out) + rng.random(), spot, out))
@@ -319,7 +346,7 @@ class Week:
                 away = {j: self.at[j] for j in out}
                 for j in out:
                     self.take(j)
-                if self.fits(i, *spot):  # false when a teacher is unavailable or rooms run out
+                if self.fits(i, *spot):
                     self.put(i, spot)
                     queue += out
                     break
@@ -333,9 +360,7 @@ class Week:
         who = self.f.teachers[s.teacher].name if s.teacher else "sans enseignant"
         return f"{s.formation} section {s.section}, {s.name} ({s.type}, {who}) ne trouve aucun créneau"
 
-    # ---- 2. improvement -------------------------------------------------
     def improve(self, seconds):
-        """Simulated annealing over four kinds of moves."""
         rand, exp = self.rng.random, math.exp
         n, start, step = len(self.pieces), time.perf_counter(), 0
         hot, cold = 6.0, 0.25
@@ -355,7 +380,8 @@ class Week:
                 i = int(rand() * n)
                 piece = self.pieces[i]
                 old = self.at[i]
-                new = (int(rand() * DAYS), int(rand() * (SLOTS - piece["length"] + 1)), int(rand() * len(piece["variants"])))
+                days = piece["days"]
+                new = (days[int(rand() * len(days))], int(rand() * (SLOTS - piece["length"] + 1)), int(rand() * len(piece["variants"])))
                 if new == old:
                     continue
                 change = self.take(i)
@@ -375,7 +401,6 @@ class Week:
         self.steps = step
 
     def _exchange(self, i, old, new, change, temp):
-        """Piece i (already taken) wants the place of exactly one other piece: trade places."""
         out = self.blockers(i, *new)
         if len(out) == 1:
             j = out.pop()
@@ -396,7 +421,6 @@ class Week:
         return 0.0
 
     def _exchange_days(self, temp):
-        """Exchange two whole days of a section."""
         k = self.rng.choice(self.sections)
         a, b = self.rng.sample(range(DAYS), 2)
         mine = [i for i in self._of(k) if self.at[i][0] in (a, b)]
@@ -432,7 +456,6 @@ class Week:
         for i, place in enumerate(state):
             self.put(i, place)
 
-    # ---- 3. result ------------------------------------------------------
     def cost(self):
         people = sum(w * (x + x * x / 8) for w, x in zip(self.weight, self.penalty))
         same = sum(self.at[i][0] == self.at[j][0] for i, g in self.twins.items() for j in g) / 2
@@ -452,12 +475,6 @@ class Week:
 
 
 def assign_rooms(f, when):
-    """Give a room to every session.
-
-    Largest sections choose first. A smaller section accepts every room a larger one accepts,
-    so this order never gets stuck once the planner has checked the number of rooms. Among the
-    possible rooms: stay in the same room as the slot before, then use the formation's usual rooms.
-    """
     by_id = {s.id: s for s in f.sessions}
     slots = defaultdict(list)
     for i, t in when.items():
@@ -485,7 +502,6 @@ def assign_rooms(f, when):
 
 
 def check_input(f):
-    """Problems no timetable can solve, in plain words. Empty when planning can start."""
     problems = [] if f.sessions else ["Aucune séance à planifier. Ajoutez des modules et des sections."]
     load = Counter(s.teacher for s in f.sessions if s.teacher)
     for t, n in load.items():
@@ -495,6 +511,13 @@ def check_input(f):
             problems.append(f"{teacher.name} : {n} séances pour un maximum de {teacher.max_sessions}")
         if n > free:
             problems.append(f"{teacher.name} : {n} séances pour {free} créneaux disponibles")
+    for year, closed in CLOSED.items():
+        early = Counter(s.teacher for s in f.sessions if s.teacher and not s.online and f.year(s.formation) == year)
+        for t, n in early.items():
+            free = (DAYS - len(closed)) * SLOTS - sum(day not in closed for day, _ in f.teachers[t].unavailable)
+            if n > free:
+                problems.append(f"{f.teachers[t].name} : {n} séances en première année pour {free} créneaux disponibles "
+                                "hors samedi")
     pools = {"Cours": f.lecture_rooms, "TD": f.td_rooms, "TP": f.tp_rooms}
     need = Counter()
     for s in f.sessions:
@@ -512,9 +535,13 @@ def check_input(f):
                             f"pour {biggest}. Augmentez la capacité d'une salle.")
         mine = [s for s in f.sessions if (s.formation, s.section) == k]
         for g in groups:
-            n = sum(s.group in (None, g) for s in mine)
+            n = sum(s.group in (None, g) and not s.online for s in mine)
             if n > (DAYS - 1) * SLOTS:
                 problems.append(f"{k[0]} section {k[1]} {g} : {n} séances, {(DAYS - 1) * SLOTS} au plus avec une journée libre")
+            home = sum(s.online for s in mine)
+            if -(-n // SLOTS) - (-home // SLOTS) > DAYS:
+                problems.append(f"{k[0]} section {k[1]} {g} : {n} séances sur place et {home} en ligne, "
+                                "les cours en ligne ne tiennent pas dans les journées libres")
     return problems
 
 
@@ -543,10 +570,6 @@ def _start_worker(stop):
 
 
 def generate(f, seconds=60, seeds=(1, 2, 3, 4), wishes=None, stopped=lambda: False):
-    """Plan the whole faculty several times in parallel and keep the best week.
-
-    `stopped` is asked five times a second; once it says True, Cancelled is raised.
-    """
     problems = check_input(f)
     if problems:
         raise NoSolution("\n".join(problems))

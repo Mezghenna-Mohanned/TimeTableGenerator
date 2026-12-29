@@ -1,7 +1,6 @@
 import random
 import logging
 
-#not used yet , apr sahel
 logging.basicConfig(level=logging.INFO)
 
 class ScheduleGenerator:
@@ -26,14 +25,12 @@ class ScheduleGenerator:
         self.init_availability()
 
 
-
     def init_availability(self):
         days_of_week = ["lundi", "mardi", "mercredi", "jeudi", "dimanche", "samedi"]
         for room in self.rooms:
             self.room_availability[room['name']] = {day: [True] * 6 for day in days_of_week}
         for teacher in self.teachers:
             self.teacher_commitments[teacher['name']] = {day: [True] * 6 for day in days_of_week}
-
 
 
     def find_suitable_teacher(self, module_name, day):
@@ -48,7 +45,6 @@ class ScheduleGenerator:
         return None
 
 
-
     def find_available_room(self, session_type, day):
         suitable_rooms = [
             room for room in self.rooms
@@ -61,37 +57,28 @@ class ScheduleGenerator:
         return None
 
 
-
     def is_slot_available(self, slot, day):
         return any(self.room_availability[room][day][slot - 1] for room in self.room_availability) and \
                any(self.teacher_commitments[teacher][day][slot - 1] for teacher in self.teacher_commitments)
 
 
-    #if returns TRUE , session will be aborted
     def is_slot_conflict(self, section_name, day, slot, session_type, group, teacher):
         for session in self.schedule:
-            #check if same day and slot
             if session['day'] == day and session['slot'] == slot:
 
-                #prevent same teacher in multiple sessions simultaneously
                 if session['teacher'] == teacher:
                     return True
 
-                #existing section-level lecture conflict
                 if session['section'] == section_name and session['session_type'] == 'Lecture':
                     return True
 
-                #prevent same group in multiple sessions
                 if session['group'] == group:
                     return True
 
-                #prevent lecture conflicting with TD/TP
                 if session['session_type'] in ['TD', 'TP'] and session_type == 'Lecture':
                     return True
         
         return False
-
-
 
 
     def assign_session(self, section_name, group, module, session_type, day):
@@ -130,12 +117,10 @@ class ScheduleGenerator:
         self.update_availability(room_name, teacher, day, slot)
 
 
-
     def update_availability(self, room_name, teacher_name, day, slot):
         self.room_availability[room_name][day][slot - 1] = False
         if teacher_name != "No teacher available":
             self.teacher_commitments[teacher_name][day][slot - 1] = False
-
 
 
     def generate_schedule(self):

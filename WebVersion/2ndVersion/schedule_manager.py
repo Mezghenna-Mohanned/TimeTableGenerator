@@ -52,6 +52,5 @@ class ScheduleManager:
             return schedules
 
         except Exception as e:
-            # Log any errors during schedule generation
             self.logger.error(f"Error generating schedules: {str(e)}")
             return []

@@ -1,9 +1,3 @@
-"""The faculty's own copy: every semester with its data and its last timetable.
-
-The semesters are different programmes: modules, hours, sections, who teaches what and the
-timetable belong to one semester. The people, what types they give, the rooms and the list of
-formations are the same all year, so changing them here changes every semester.
-"""
 import json
 import os
 from dataclasses import dataclass
@@ -18,14 +12,14 @@ WORK_FILE = ROOT / "saved" / "work.json"
 
 
 class OldFile(Exception):
-    """Saved before teachers had their own modules."""
+    pass
 
 
 @dataclass
 class Semester(Editor):
     faculty: Faculty
     plan: Plan | None = None
-    made: str | None = None  # when the timetable was computed
+    made: str | None = None
 
     @classmethod
     def from_dict(cls, d):
@@ -43,7 +37,6 @@ class Semester(Editor):
 
 
 def _of_current(name):
-    """An attribute of Work that is really the current semester's."""
     return property(lambda self: getattr(self.semesters[self.current], name),
                     lambda self, value: setattr(self.semesters[self.current], name, value))
 
@@ -68,7 +61,6 @@ class Work(Editor):
         return [s for n, s in self.semesters.items() if n != self.current]
 
     def set_plan(self, plan, semester=None):
-        """Keep a new timetable. Sessions removed while it was being computed are left out."""
         s = self.semesters[semester or self.current]
         now = {x.id for x in s.faculty.sessions}
         plan.placed = {i: p for i, p in plan.placed.items() if i in now}
@@ -78,12 +70,10 @@ class Work(Editor):
     def save(self):
         d = {"current": self.current, "semesters": {n: s.to_dict() for n, s in self.semesters.items()}}
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        # written beside the file then swapped in, so a crash cannot leave half a file
         new = self.path.with_suffix(".tmp")
         new.write_text(json.dumps(d, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
         os.replace(new, self.path)
 
-    # ---- the staff, the same all year -----------------------------------
     def add_teacher(self):
         last = max(int(t[1:]) for s in self.semesters.values() for t in s.faculty.teachers or ["T0"])
         tid = self.faculty.new_teacher(last)
@@ -108,7 +98,6 @@ class Work(Editor):
         for s in self.semesters.values():
             s.delete_teacher(teacher)
 
-    # ---- rooms, the same all year ---------------------------------------
     def add_room(self, name, kind, groups):
         return [s.add_room(name, kind, groups) for s in self.semesters.values()][0]
 
@@ -119,7 +108,6 @@ class Work(Editor):
         for s in self.semesters.values():
             s.delete_room(room)
 
-    # ---- formations: listed all year, taught or not in a semester -------
     def formation_codes(self):
         return list(dict.fromkeys(c for s in self.semesters.values() for c in s.faculty.formations))
 
@@ -145,7 +133,6 @@ class Work(Editor):
             s.delete_formation(code)
 
     def bring_formation(self, code, semester):
-        """Start teaching a formation in a semester that had nothing for it: same sections, no modules yet."""
         x, target = self.formation(code), self.semesters[semester]
         source = self._having(code)[0]
         target.add_formation(code, x["name"], x["cycle"], x["year"])

@@ -57,7 +57,6 @@ class ScheduleGenerator:
           return []
 
 
-
     def _extract_schedule(self, solver, variables):
         schedule = []
         for module in self.section['modules']:
@@ -70,9 +69,7 @@ class ScheduleGenerator:
             if lecture_session:
                 schedule.append(lecture_session)
             
-            # Handle group sessions (TD/TP)
             for group in self.section['groups']:
-                # TD Session
                 if module.get('td', False):
                     td_session = self._extract_session(
                         solver, 
@@ -83,7 +80,6 @@ class ScheduleGenerator:
                     if td_session:
                         schedule.append(td_session)
                 
-                # TP Session
                 if module.get('tp', False):
                     tp_session = self._extract_session(
                         solver, 
@@ -214,10 +210,6 @@ class ScheduleGenerator:
 
 
     def _aggressive_slot_redistribution(self, schedule):
-      """
-      More aggressive strategy for redistributing late slots
-      """
-      # Group sessions by module and section
       session_groups = {}
       for session in schedule:
           key = (session['moduleName'], session['section'], session['session_type'])
@@ -225,17 +217,14 @@ class ScheduleGenerator:
               session_groups[key] = []
           session_groups[key].append(session)
 
-      # Redistribute sessions across different days if possible
       days = ["lundi", "mardi", "mercredi", "jeudi", "dimanche", "samedi"]
       
       for group_key, group_sessions in session_groups.items():
           late_sessions = [s for s in group_sessions if s['slot'] > self.PREFERRED_END_SLOT]
           
           for late_session in late_sessions:
-              # Try to find an alternative day with earlier slots
               for day in days:
                   if day != late_session['day']:
-                      # Check if we can move the session to an earlier slot on a different day
                       alternative_slots = [
                           slot for slot in range(1, self.PREFERRED_END_SLOT + 1)
                           if self._is_slot_available(schedule, late_session, slot)

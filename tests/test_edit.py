@@ -1,4 +1,3 @@
-"""Run: python tests/test_edit.py   Random edits of the data, with the consequences checked each time."""
 import random
 import sys
 import tempfile
@@ -22,7 +21,6 @@ def refused(call, *args):
 
 
 def consistent(w):
-    """Everything still refers to things that exist, and hours match the sessions."""
     f = w.faculty
     assert len({s.id for s in f.sessions}) == len(f.sessions) and all(s.id < f.next_id for s in f.sessions)
     count = Counter()
@@ -125,7 +123,6 @@ def test_skills():
     f, g = (s.faculty for s in w.semesters.values())
     assert len(f.teachers) == 150 and not w.missing()
     load = Counter(s.teacher for s in f.sessions if s.teacher)
-    # someone who stops giving TP loses exactly the TP, in both semesters, and others take them
     t = next(t for t, x in f.teachers.items() if set(x.types) == {"Cours", "TP"} and all(
         any(s.teacher == t and s.type == "TP" for s in y.sessions) for y in (f, g)))
     lost = [s for y in (f, g) for s in y.sessions if s.teacher == t and s.type == "TP"]
@@ -134,13 +131,12 @@ def test_skills():
     assert all(s.teacher is None for s in lost) and kept == sum(s.teacher == t for y in (f, g) for s in y.sessions)
     left = [s for x in w.semesters.values() for s in x.complete()]
     assert all(s.teacher != t for s in lost) and all(s.teacher or s in left for s in lost)
-    for s in left:  # only when nobody else can
+    for s in left:
         y = f if s in f.sessions else g
         now = Counter(x.teacher for x in y.sessions)
         same = {x.teacher for x in y.sessions if (x.formation, x.section, x.group, x.module, x.type) == (s.formation, s.section, s.group, s.module, s.type)}
         assert not [x for x in y.teachers.values() if x.can(s) and now[x.id] < 14 and same == {None}], s
     consistent(w)
-    # a deleted teacher: the sessions go to qualified people, one per group, within limits
     t = load.most_common(1)[0][0]
     w.delete_teacher(t)
     w.complete()
@@ -150,13 +146,11 @@ def test_skills():
         if s.group and s.teacher:
             who.setdefault((s.formation, s.section, s.group, s.module, s.type), set()).add(s.teacher)
     assert all(len(x) == 1 for x in who.values()) and max(Counter(s.teacher for s in f.sessions if s.teacher).values()) <= 18
-    # a new name follows the people who give the module
     code, m = "ING1-INFO", w.module("ING1-INFO", "ALG")
     givers = {s.teacher for s in f.sessions if (s.formation, s.module) == (code, "ALG")} - {None}
     w.change_module(code, "ALG", "Algèbre nouvelle", *(m[k] for k in ("cours_per_week", "td_per_group", "tp_per_group", "online")))
     assert givers and all("Algèbre nouvelle" in f.teachers[t].modules for t in givers)
     consistent(w)
-    # one more TD: same person as before
     m = w.module(code, "ALG")
     w.change_module(code, "ALG", m["name"], m["cours_per_week"], m["td_per_group"] + 1, m["tp_per_group"], m["online"])
     consistent(w)
@@ -195,13 +189,11 @@ def test_exact_effects():
     assert len(f.sessions) == n + 4 and all(s.online for s in f.sessions if (s.formation, s.module) == ("ING1-INFO", "Anglais"))
     w.delete_module("ING1-INFO", "Anglais")
     assert len(f.sessions) == n and broken_rules(f, plan) == []
-    # one group less, then back: the other groups do not move
     others = {i: p for i, p in plan.placed.items()}
     w.change_section("L1-INFO", "1", "1", 3)
     assert broken_rules(f, plan) == [] and all(others[i] == p for i, p in plan.placed.items())
     w.change_section("L1-INFO", "1", "1", 4)
     assert len(broken_rules(f, plan)) == 7
-    # an option keeps its groups when its hours change
     code, mod, kind, have = next((s.formation, s.module, s.type, g) for s in f.sessions if s.group and f.year(s.formation) > 2
                                  for g in [{x.group for x in f.sessions if (x.formation, x.module, x.type) == (s.formation, s.module, s.type)}]
                                  if len(g) < len(f.groups[s.formation, s.section]))
@@ -228,10 +220,10 @@ def test_rooms_and_messages():
     assert "5 groupes" in "".join(check_input(f))
     w.change_room("Amphi A", "Amphi A", "Cours", 5)
     assert check_input(f) == []
-    w.add_formation("NEW", "Nouvelle", "Licence", 1)  # no section yet
-    w.add_section("NEW", "A", 2)  # no module yet
+    w.add_formation("NEW", "Nouvelle", "Licence", 1)
+    w.add_section("NEW", "A", 2)
     w.add_module("NEW", "Réseaux", 2, 1, 1, False)
-    w.delete_room("SIGL")  # this formation now uses the common rooms
+    w.delete_room("SIGL")
     plan = generate(f, 2, seeds=(1,))
     assert broken_rules(f, plan) == []
     for r in f.tp_rooms[12:]:

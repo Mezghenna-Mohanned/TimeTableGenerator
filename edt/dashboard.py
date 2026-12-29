@@ -1,4 +1,3 @@
-"""The dashboard: what each formation studies in each semester, who can teach what, and the rooms."""
 from collections import Counter
 
 from PyQt5.QtCore import Qt, pyqtSignal
@@ -12,16 +11,14 @@ from .pages import (YEAR_NOTE, Form, NoWheel, RoomCard, ask, button, fill, forma
                     plural, spin, table)
 
 HOURS = ("cours_per_week", "td_per_group", "tp_per_group")
-PLACES = 30  # 6 days of 5 slots
+PLACES = 30
 
 
 def short(semester):
-    """S1 for "S1 2026-2027"."""
     return semester.split()[0]
 
 
 def cell(value, key=None, tip=None):
-    """A table cell. Numbers stay numbers, so a column sorts correctly."""
     item = QTableWidgetItem()
     item.setData(Qt.DisplayRole, value)
     item.setToolTip(str(value) if tip is None else tip)
@@ -31,7 +28,6 @@ def cell(value, key=None, tip=None):
 
 
 def widths(w, sizes):
-    """Fixed columns: measuring every cell at each refresh would take seconds on a long list."""
     for c, size in sizes.items():
         w.horizontalHeader().setSectionResizeMode(c, QHeaderView.Interactive)
         w.setColumnWidth(c, size)
@@ -39,7 +35,6 @@ def widths(w, sizes):
 
 
 class SemesterPanel(QWidget):
-    """One formation in one semester: its modules with their weekly sessions, and its sections."""
     changed = pyqtSignal()
 
     def __init__(self, work, semester):
@@ -55,7 +50,7 @@ class SemesterPanel(QWidget):
         self.modules = table(["Module", "Cours", "TD", "TP", "Total"])
         self.modules.verticalHeader().setDefaultSectionSize(36)
         widths(self.modules, {1: 56, 2: 56, 3: 56, 4: 50})
-        self.modules.setTextElideMode(Qt.ElideMiddle)  # the number at the end of a name matters
+        self.modules.setTextElideMode(Qt.ElideMiddle)
         self.sections = table(["Section", "Groupes"], stretch=1)
         self.sections.setMinimumHeight(100)
         self.hint = label(name="soft", wrap=True)
@@ -135,7 +130,6 @@ class SemesterPanel(QWidget):
         self.show_counts()
 
     def show_counts(self):
-        """Everything that follows from the hours, without touching the fields being typed in."""
         if self.code not in self.data.faculty.formations:
             return
         modules = self.data.faculty.formations[self.code]["modules"]
@@ -168,13 +162,12 @@ class SemesterPanel(QWidget):
         if dialog.exec_():
             self._again()
 
-    # ---- modules --------------------------------------------------------
     def _module(self):
         return self.data.faculty.formations[self.code]["modules"][self.modules.currentRow()]
 
     def _module_form(self, title, yes, m, save):
         name = QLineEdit(m["name"] if m else "")
-        if not m:  # a name that exists elsewhere already has teachers
+        if not m:
             name.setCompleter(completer(self.data.module_names(), name))
         cours, td, tp = (spin(0, 10, m[k] if m else v) for k, v in zip(HOURS, (1, 1, 0)))
         online = QCheckBox("Cours en ligne, sans salle")
@@ -200,7 +193,6 @@ class SemesterPanel(QWidget):
             self.data.delete_module(self.code, m["code"])
             self._again()
 
-    # ---- sections -------------------------------------------------------
     def _section(self):
         return self.data.sections(self.code)[self.sections.currentRow()]
 
@@ -241,7 +233,6 @@ def completer(names, parent):
 
 
 class ModulesPage(QWidget):
-    """A formation on the left, its semesters side by side."""
     changed = pyqtSignal()
     open_section = pyqtSignal(str)
 
@@ -362,7 +353,6 @@ class ModulesPage(QWidget):
 
 
 class SkillCard(QFrame):
-    """What one teacher gives: types for the year, modules for each semester."""
     changed, deleted = pyqtSignal(), pyqtSignal()
     see = pyqtSignal(str)
 
@@ -450,7 +440,6 @@ class SkillCard(QFrame):
             self.name.setText(t.name)
 
     def _sure(self, lost):
-        """Removing a skill in use leaves sessions without anyone: say how many first."""
         n = len(lost)
         return not n or ask(self, "Retirer un enseignement", f"{plural(n, 'séance')} de {self.work.faculty.teachers[self.id].name} "
                             "n'auront plus d'enseignant. Le bouton Compléter pourra leur en trouver un autre.", "Retirer")
@@ -494,7 +483,6 @@ class SkillCard(QFrame):
 
 
 class TeachersPage(QWidget):
-    """Everyone on one page: what they give, and how busy they are in each semester."""
     changed = pyqtSignal()
     KINDS = (("Tous les types", None), ("Donne des cours", {"Cours"}), ("Donne des TD", {"TD"}), ("Donne des TP", {"TP"}),
              ("TD seulement", ["TD"]), ("TP seulement", ["TP"]))
@@ -640,7 +628,6 @@ class TeachersPage(QWidget):
 
 
 class RoomsPage(QWidget):
-    """The rooms of the faculty, and how much each one is used."""
     changed = pyqtSignal()
 
     def __init__(self, work):
@@ -768,5 +755,4 @@ class Dashboard(QTabWidget):
         self.refresh()
 
     def refresh(self):
-        """Pages depend on each other's data, so a page is filled when it comes to the front."""
         self.currentWidget().refresh()

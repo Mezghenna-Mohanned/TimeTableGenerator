@@ -1,4 +1,4 @@
-"""Run: python tests/test_rules.py [name]   (all tests, or one)"""
+import json
 import random
 import sys
 from collections import Counter, defaultdict
@@ -6,13 +6,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from edt.check import broken_rules, quality
-from edt.data import Faculty
-from edt.planner import NoSolution, generate
+from edt.data import APP_FILE, Faculty
+from edt.planner import NoSolution, Week, check_input, generate
 from edt.swap import colour
 
 
 def test_checker_sees_planted_errors():
-    """The checker is only worth something if it notices each kind of error."""
     f = Faculty.load()
     plan = generate(f, 1, seeds=(1,))
     assert broken_rules(f, plan) == []
@@ -43,6 +42,9 @@ def test_checker_sees_planted_errors():
     p.update({s.id: (d, *p[s.id][1:]) for d, s in enumerate(mine)})
     assert any("journée libre" in x for x in broken_rules(f, plan))
     p.update(before)
+    expect("Première année le samedi", a.id, (0, *p[a.id][1:]))
+    web = next(s for s in f.sessions if s.online and (s.formation, s.section) == (a.formation, a.section))
+    expect("en ligne un jour de présence", web.id, (*p[a.id][:2], None))
     expect("horaires", a.id, (0, 5, p[a.id][2]))
     f.teachers[a.teacher].unavailable.add(p[a.id][:2])
     assert any("indisponible" in x for x in broken_rules(f, plan))
@@ -51,7 +53,6 @@ def test_checker_sees_planted_errors():
 
 
 def test_colouring():
-    """Random sections: rows never repeat a group or teacher, and Koenig's minimum is reached."""
     rng = random.Random(0)
     for _ in range(3000):
         edges = [(rng.randrange(5), rng.randrange(9)) for _ in range(rng.randint(1, 40))]
@@ -72,12 +73,12 @@ def test_seeds():
 
 
 def test_busy_teachers():
-    """Extreme case: every teacher is away on two random days, plus random single slots."""
     f = Faculty.load()
     rng = random.Random(3)
     load = Counter(s.teacher for s in f.sessions)
+    first = {s.teacher for s in f.sessions if f.year(s.formation) == 1}
     for t in f.teachers.values():
-        for d in rng.sample(range(6), 2):
+        for d in (0, rng.randrange(1, 6)) if t.id in first else rng.sample(range(6), 2):
             t.unavailable |= {(d, s) for s in range(5)}
         if load[t.id] < 12:
             t.unavailable |= {(rng.randrange(6), rng.randrange(5)) for _ in range(3)}
@@ -86,8 +87,17 @@ def test_busy_teachers():
     print("   assouplies :", plan.loosened, quality(f, plan))
 
 
+def test_first_year_needs_other_days():
+    f = Faculty.load()
+    t, n = Counter(s.teacher for s in f.sessions if s.teacher and f.year(s.formation) == 1).most_common(1)[0]
+    f.teachers[t].unavailable = {(d, s) for d in range(1, 6) for s in range(5)}
+    f.teachers[t].unavailable -= set(sorted(f.teachers[t].unavailable)[:n - 1])
+    assert any("hors samedi" in x for x in check_input(f)), check_input(f)
+    f.teachers[t].unavailable -= {max(f.teachers[t].unavailable)}
+    assert not check_input(f)
+
+
 def test_some_teachers_away():
-    """Likely case: one teacher in three is away one full day."""
     f = Faculty.load()
     rng = random.Random(5)
     for t in f.teachers.values():
@@ -99,8 +109,43 @@ def test_some_teachers_away():
     print("   assouplies :", plan.loosened, quality(f, plan))
 
 
+def test_free_days():
+    for name, data in json.loads(APP_FILE.read_text(encoding="utf-8")).items():
+        f = Faculty.from_dict(data)
+        plan = generate(f, 25, seeds=(1, 2))
+        assert broken_rules(f, plan) == [], name
+        days, home = defaultdict(set), defaultdict(set)
+        for s in f.sessions:
+            for g in [s.group] if s.group else f.groups[s.formation, s.section]:
+                (home if s.online else days)[s.formation, s.section, g].add(plan.placed[s.id][0])
+        assert all(0 not in d for (code, *_), d in days.items() if f.year(code) == 1)
+        assert not any(d & home[k] for k, d in days.items())
+        q = quality(f, plan)
+        print("  ", name, q)
+        assert q["groupes avec 2 journées libres ou plus %"] >= 85 and q["lendemain libre après 16:10 %"] >= 85
+
+
+def test_costs_stay_exact():
+    f = Faculty.load()
+    level = {k: min(f.year(k[0]), 3) for k in f.groups}
+    week = Week(f, 1, level)
+    week.build()
+    week.improve(3)
+    fresh = Week(f, 1, level)
+    for i, place in enumerate(week.at):
+        assert fresh.fits(i, *place)
+        fresh.put(i, place)
+    assert abs(fresh.cost() - week.cost()) < 1e-6 and (fresh.come, fresh.late) == (week.come, week.late)
+    for p in range(week.group_count):
+        days = [week.days[p * 6 + d] & 31 for d in range(6)]
+        assert week.come[p] == sum(map(bool, days)) and week.late[p] == sum(d >> 4 for d in days)
+        cost = sum(week.group_table[week.days[p * 6 + d]] for d in range(6))
+        cost += week.w["extra_day"] * max(0, week.come[p] - 4) + week.w["second_late"] * max(0, week.late[p] - 1)
+        cost += week.w["after_late"] * sum(bool(a >> 4 and b) for a, b in zip(days, days[1:]))
+        assert abs(cost - week.penalty[p]) < 1e-6
+
+
 def test_few_labs():
-    """Only 20 labs: 507 TP for 600 places."""
     f = Faculty.load()
     f.tp_rooms = f.tp_rooms[:20]
     plan = generate(f, 5, seeds=(1,))
@@ -110,7 +155,7 @@ def test_few_labs():
 
 def test_impossible_is_said():
     f = Faculty.load()
-    f.tp_rooms = f.tp_rooms[:14]  # 420 places, too few
+    f.tp_rooms = f.tp_rooms[:14]
     for change in ("labs", "max", "slots"):
         if change == "max":
             f = Faculty.load()

@@ -1,18 +1,13 @@
-"""Changes to formations, modules, sections, groups and rooms.
-
-Sessions follow from the weekly hours, so every change adds or removes exactly the sessions
-it concerns. The others keep their teacher and their place in the current timetable.
-"""
 from collections import Counter
 
 from .data import TYPES, Session, skill
 
-MOST = 18  # sessions a week that complete() gives at most to someone without a limit
+MOST = 18
 HOURS = (("TD", "td_per_group"), ("TP", "tp_per_group"))
 
 
 class Refused(Exception):
-    """An edit that makes no sense; the message is shown to the person."""
+    pass
 
 
 def clean(text):
@@ -20,16 +15,12 @@ def clean(text):
 
 
 class Editor:
-    """Needs self.faculty and self.plan."""
-
-    # ---- helpers --------------------------------------------------------
     def _new(self, code, section, group, m, kind, teacher=None):
         f = self.faculty
         f.sessions.append(Session(f.next_id, code, section, group, m["code"], m["name"], kind, teacher, kind == "En ligne"))
         f.next_id += 1
 
     def _drop(self, unwanted):
-        """Remove the sessions for which unwanted(session) is true, also from the timetable."""
         f = self.faculty
         gone = {s.id for s in f.sessions if unwanted(s)}
         f.sessions = [s for s in f.sessions if s.id not in gone]
@@ -38,7 +29,6 @@ class Editor:
                 self.plan.placed.pop(i, None)
 
     def _resize(self, have, wanted, create):
-        """Bring a list of similar sessions to the wanted number, last ones out first."""
         gone = {s.id for s in have[wanted:]}
         if gone:
             self._drop(lambda s: s.id in gone)
@@ -52,13 +42,10 @@ class Editor:
         return [s for c, s in self.faculty.groups if c == code]
 
     def unassigned(self, code, module=None):
-        """Sessions with a room but no teacher yet."""
         return sum(s.formation == code and module in (None, s.module) and not s.teacher and not s.online
                    for s in self.faculty.sessions)
 
-    # ---- teachers -------------------------------------------------------
     def teaching(self, teacher):
-        """[(formation, section, module code, type, [groups])] taught by a teacher."""
         found = {}
         for s in self.faculty.sessions:
             if s.teacher == teacher:
@@ -68,8 +55,6 @@ class Editor:
         return [(*k, g) for k, g in found.items()]
 
     def assign(self, teacher, formation, section, module, kind, groups=None):
-        """Give a module to a teacher (None: to nobody). Without groups, the whole section.
-        Whoever gives a module is someone who can teach it, so the skill is noted too."""
         if teacher:
             t, name = self.faculty.teachers[teacher], self.module(formation, module)["name"]
             t.types = [k for k in TYPES if k in t.types or k == skill(kind)]
@@ -80,24 +65,20 @@ class Editor:
                     s.teacher = teacher
 
     def release(self, teacher, formation, section, module, kind):
-        """Take a module away from a teacher; other teachers of the module keep their share."""
         for s in self.faculty.sessions:
             if (s.teacher, s.formation, s.section, s.module, s.type) == (teacher, formation, section, module, kind):
                 s.teacher = None
 
     def module_names(self):
-        """Every module name of the semester. The same name in two formations is one subject."""
         return sorted({m["name"] for x in self.faculty.formations.values() for m in x["modules"]}, key=str.casefold)
 
     def outside(self, teacher, types=None, modules=None):
-        """Sessions this teacher would lose with other skills."""
         t = self.faculty.teachers[teacher]
         types, modules = t.types if types is None else types, t.modules if modules is None else modules
         return [s for s in self.faculty.sessions if s.teacher == teacher
                 and (skill(s.type) not in types or s.name not in modules)]
 
     def set_skills(self, teacher, types=None, modules=None):
-        """What a teacher can teach. Sessions that no longer fit wait for someone else."""
         t = self.faculty.teachers[teacher]
         for s in self.outside(teacher, types, modules):
             s.teacher = None
@@ -107,18 +88,14 @@ class Editor:
             t.modules = sorted(set(modules))
 
     def _forget_names(self):
-        """Names that no module has any more leave the teachers' lists."""
         names = set(self.module_names())
         for t in self.faculty.teachers.values():
             t.modules = [m for m in t.modules if m in names]
 
     def missing(self):
-        """Sessions that wait for a teacher. Online ones do not need any."""
         return [s for s in self.faculty.sessions if not s.teacher and not s.online]
 
     def complete(self):
-        """Give the waiting sessions to teachers who can teach them, the least busy first.
-        Returns the sessions for which nobody is left."""
         f = self.faculty
         load = Counter(s.teacher for s in f.sessions if s.teacher)
         room = {t.id: min(t.max_sessions or MOST, 30 - len(t.unavailable)) for t in f.teachers.values()}
@@ -127,7 +104,7 @@ class Editor:
             if s.teacher:
                 near.setdefault((s.formation, s.section, s.module, s.type), set()).add(s.teacher)
                 same[s.formation, s.section, s.group, s.module, s.type] = s.teacher
-        for s in self.missing():  # what one group gets of a module stays with one person
+        for s in self.missing():
             waiting.setdefault((s.formation, s.section, s.group, s.module, s.type), []).append(s)
         for key, sessions in waiting.items():
             code, sec, group, module, kind = key
@@ -138,7 +115,6 @@ class Editor:
             if not able:
                 left += sessions
                 continue
-            # someone already in this section, unless clearly busier: groups can then swap
             best = min(able, key=lambda t: (load[t.id] - 4 * (t.id in known), t.id)).id
             for s in sessions:
                 s.teacher = best
@@ -152,7 +128,6 @@ class Editor:
                 s.teacher = None
         del self.faculty.teachers[teacher]
 
-    # ---- modules --------------------------------------------------------
     def _module_name(self, code, name, but=None):
         name = clean(name)
         if not name:
@@ -165,7 +140,7 @@ class Editor:
         name = self._module_name(code, name)
         modules = self.faculty.formations[code]["modules"]
         key, n = name, 2
-        while any(m["code"] == key for m in modules):  # an older module may keep this key after a new name
+        while any(m["code"] == key for m in modules):
             key, n = f"{name} ({n})", n + 1
         m = {"code": key, "name": name, "cours_per_week": 0, "td_per_group": 0, "tp_per_group": 0, "online": online}
         modules.append(m)
@@ -203,7 +178,7 @@ class Editor:
                             for g in f.groups[code, sec]}
                 some = any(by_group.values())
                 for g, have in by_group.items():
-                    if some and not have:  # an option this group does not take
+                    if some and not have:
                         continue
                     self._resize(have, wanted, lambda t, g=g: self._new(code, sec, g, m, practical, t))
         m.update(cours_per_week=cours, td_per_group=td, tp_per_group=tp, online=online)
@@ -214,7 +189,6 @@ class Editor:
         modules.remove(self.module(code, module))
         self._forget_names()
 
-    # ---- sections and groups --------------------------------------------
     def _section_name(self, code, name, but=None):
         name = clean(name)
         if not name:
@@ -236,7 +210,7 @@ class Editor:
         after = [k for k in f.groups if k[0] == code]
         items = list(f.groups.items())
         at = items.index((after[-1], f.groups[after[-1]])) + 1 if after else len(items)
-        f.groups = dict(items[:at] + [((code, name), groups)] + items[at:])  # stay beside its sisters
+        f.groups = dict(items[:at] + [((code, name), groups)] + items[at:])
         for m in f.formations[code]["modules"]:
             for _ in range(m["cours_per_week"]):
                 self._new(code, name, None, m, "En ligne" if m["online"] else "Cours")
@@ -277,7 +251,6 @@ class Editor:
             for d in (self.plan.free_days, self.plan.loosened):
                 d.pop((code, section), None)
 
-    # ---- formations -----------------------------------------------------
     def add_formation(self, code, name, cycle, year):
         code, name = clean(code), clean(name)
         if not code or not name:
@@ -302,7 +275,6 @@ class Editor:
         self.faculty.own_room.pop(code, None)
         self._forget_names()
 
-    # ---- rooms ----------------------------------------------------------
     def room_type(self, room):
         kind = self.faculty.room_types[room]
         return "Cours" if kind == "Conférence" else kind

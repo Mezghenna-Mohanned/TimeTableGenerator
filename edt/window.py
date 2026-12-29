@@ -1,4 +1,3 @@
-"""The desktop window. Start it with `python -m edt.window` or EmploiDuTemps.bat."""
 import copy
 import sys
 import time
@@ -61,7 +60,6 @@ QToolTip { background: #FFFFFF; color: #1E2420; border: 1px solid #BCC4BC; paddi
 
 
 class Planner(QThread):
-    """Runs the planner without freezing the window. It works on a copy, so editing stays possible."""
     done, failed = pyqtSignal(object), pyqtSignal(str)
 
     def __init__(self, faculty, seconds, seeds):
@@ -75,7 +73,7 @@ class Planner(QThread):
             self.failed.emit("")
         except NoSolution as e:
             self.failed.emit(str(e))
-        except Exception as e:  # the window must come back whatever happens in a worker
+        except Exception as e:
             self.failed.emit(f"Erreur inattendue : {type(e).__name__} {e}")
 
 
@@ -121,7 +119,6 @@ class Window(QMainWindow):
         self._open(("section", next(iter(self.work.faculty.groups), None)))
         self._check()
 
-    # ---- parts of the window --------------------------------------------
     def _top(self):
         bar = QFrame(objectName="bar")
         row = QHBoxLayout(bar)
@@ -160,7 +157,7 @@ class Window(QMainWindow):
         self.pdf = QPushButton("Exporter en PDF  ")
         menu = QMenu(self.pdf)
         self.this = menu.addAction("Ce planning", lambda: self.export("this"))
-        self.this.setEnabled(False)  # the window opens on the dashboard
+        self.this.setEnabled(False)
         menu.addSeparator()
         menu.addAction("Toutes les sections", lambda: self.export("section"))
         menu.addAction("Tous les groupes", lambda: self.export("group"))
@@ -257,14 +254,12 @@ class Window(QMainWindow):
         bar.setFixedHeight(40)
         return bar
 
-    # ---- lists ----------------------------------------------------------
     def _fill_lists(self):
         self._fill_tree()
         self._fill_rooms()
         self._fill_teachers()
 
     def _items(self, item=None):
-        """Every line of the tree."""
         top = item or self.tree.invisibleRootItem()
         for i in range(top.childCount()):
             yield top.child(i)
@@ -311,8 +306,7 @@ class Window(QMainWindow):
         self._filter()
 
     def _open(self, data):
-        """Show a line of the tree, whichever tab is in front."""
-        if data[1] is None:  # no section at all
+        if data[1] is None:
             self.tree.setCurrentItem(None)
             return self.select(None, None)
         item = next(i for i in self._items() if i.data(0, Qt.UserRole) == data)
@@ -355,7 +349,6 @@ class Window(QMainWindow):
             self.select(*data)
 
     def _tab(self, i):
-        """Changing tab shows what is selected there, or the first line."""
         if i == 0:
             item = self.tree.currentItem()
             self._open(item and item.flags() & Qt.ItemIsSelectable and item.data(0, Qt.UserRole) or ("section", next(iter(self.work.faculty.groups), None)))
@@ -366,7 +359,6 @@ class Window(QMainWindow):
         elif w.count():
             w.setCurrentRow(0)
 
-    # ---- showing --------------------------------------------------------
     def select(self, view, key):
         self.view, self.key = view, key
         self.refresh()
@@ -404,13 +396,13 @@ class Window(QMainWindow):
         self.state.setObjectName("bad" if n else "good")
         self.state.setText(f"{n} problème{'s' if n > 1 else ''} après vos modifications. Générez à nouveau." if n
                            else f"Aucun chevauchement, {len(plan.placed)} séances placées")
-        self.state.setStyleSheet("")  # apply the colour of the new name
+        self.state.setStyleSheet("")
         self.state.style().unpolish(self.state)
         self.state.style().polish(self.state)
         q = quality(self.work.faculty, plan)
         gaps = f"{q['trous par groupe']:.2f}".replace(".", ",")
-        self.numbers.setText(f"Trous par groupe et par semaine : {gaps}     Journées finies à 12:50 : "
-                             f"{q['jours finis avant 12:50 %']} %     Établi le {self.work.made}")
+        self.numbers.setText(f"Groupes avec 2 journées libres : {q['groupes avec 2 journées libres ou plus %']} %     "
+                             f"Trous par groupe et par semaine : {gaps}     Établi le {self.work.made}")
 
     def _show_problems(self):
         d = QDialog(self)
@@ -423,21 +415,18 @@ class Window(QMainWindow):
         d.exec_()
 
     def _readable(self, line):
-        """The checker writes teacher ids; people read names."""
         words = line.split(" ")
         if words[0] == "Enseignant" and words[1] in self.work.faculty.teachers:
             words[:2] = [self.work.faculty.teachers[words[1]].name]
         return " ".join(words)
 
     def change_semester(self, name):
-        """Show another semester, on the same line when it exists there."""
         self.work.current = name
         self._save()
         self._restore()
         self._check()
 
     def _restore(self):
-        """Fill the lists again and stay on the same line, or on the first one if it is gone."""
         view, key, tab, f = self.view, self.key, self.tabs.currentIndex(), self.work.faculty
         exists = {"section": lambda: key in f.groups, "group": lambda: key[2] in f.groups.get(key[:2], ()),
                   "teacher": lambda: key in f.teachers, "room": lambda: key in f.all_rooms(), None: lambda: False}[view]()
@@ -454,10 +443,8 @@ class Window(QMainWindow):
         else:
             w.setCurrentRow(0)
 
-    # ---- the two views --------------------------------------------------
     def show_view(self, i):
-        """0: dashboard, 1: timetables. Each is filled when it comes to the front."""
-        self.setFocus()  # a name still being typed is saved first
+        self.setFocus()
         self.views.button(i).setChecked(True)
         self.main.setCurrentIndex(i)
         self.this.setEnabled(i == 1)
@@ -484,7 +471,6 @@ class Window(QMainWindow):
         field = self.search[self.tabs.currentIndex()] if self.main.currentIndex() else self.dashboard.currentWidget().search
         field.setFocus()
 
-    # ---- editing --------------------------------------------------------
     def _save(self):
         try:
             self.work.save()
@@ -502,11 +488,9 @@ class Window(QMainWindow):
         self._edited()
 
     def _data_changed(self):
-        """The dashboard changed the data; the timetables are filled again when they are shown."""
         self._save()
         self._check()
 
-    # ---- generating -----------------------------------------------------
     def _running(self, on):
         for w in (self.doing, self.progress, self.stop_button):
             w.setVisible(on)
@@ -518,9 +502,9 @@ class Window(QMainWindow):
     def generate(self):
         if self.thread:
             return
-        self.setFocus()  # a name still being typed is saved first
+        self.setFocus()
         self.started, self.length = time.monotonic(), self.duration.currentData()
-        self.computing = self.work.current  # another semester may be on screen when it ends
+        self.computing = self.work.current
         self.thread = Planner(self.work.faculty, self.length, self.seeds)
         self.thread.done.connect(self._done)
         self.thread.failed.connect(self._failed)
@@ -531,7 +515,7 @@ class Window(QMainWindow):
         self.thread.start()
 
     def _tick(self):
-        spent, total = time.monotonic() - self.started, self.length + 8  # 8 s to prepare the swaps
+        spent, total = time.monotonic() - self.started, self.length + 8
         self.progress.setRange(0, 0 if spent >= total else 1000)
         self.progress.setValue(int(1000 * spent / total))
         left = total - spent
@@ -573,7 +557,6 @@ class Window(QMainWindow):
             self.thread.wait(10000)
         e.accept()
 
-    # ---- PDF ------------------------------------------------------------
     def sheets(self, what):
         f = self.work.faculty
         if what == "this":
@@ -612,7 +595,6 @@ class Window(QMainWindow):
 
 
 def _show_error(kind, error, trace):
-    """Without a console an error would close the window without a word."""
     text = "".join(traceback.format_exception(kind, error, trace))
     box = QMessageBox(QMessageBox.Critical, "Erreur inattendue", "L'action n'a pas abouti. Vos données enregistrées sont intactes.")
     box.setDetailedText(text)
@@ -620,7 +602,6 @@ def _show_error(kind, error, trace):
 
 
 def open_work(path=WORK_FILE):
-    """Open the saved work. An unreadable file is kept aside, never overwritten."""
     try:
         return Work(path)
     except OldFile:

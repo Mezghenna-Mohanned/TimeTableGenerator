@@ -1,7 +1,3 @@
-"""python -m edt [formation section] [--seconds 60] [--semester "S2 2026-2027"]
-
-Command line version of the window: plan the whole faculty, check it, save it to output/plan.json and print one section.
-"""
 import argparse
 import json
 import sys
@@ -13,7 +9,6 @@ from .store import Work
 
 
 def grid(f, plan, code, section):
-    """One table per day: a line per slot, a column per group."""
     groups = f.groups[code, section]
     cells = {}
     for s in f.sessions:

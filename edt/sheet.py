@@ -1,4 +1,3 @@
-"""One timetable: what it contains and how it is drawn. The screen and the PDF share this code."""
 from collections import defaultdict
 from dataclasses import dataclass, field
 
@@ -7,7 +6,7 @@ from PyQt5.QtGui import QBrush, QColor, QFont, QFontMetricsF, QPageLayout, QPage
 from PyQt5.QtWidgets import QToolTip, QWidget
 
 INK, SOFT, LINE, PAPER = "#1E2420", "#5E6962", "#D5DAD4", "#FFFFFF"
-KINDS = {  # background, text
+KINDS = {
     "Cours": ("#D9E5F4", "#1B4272"),
     "TD": ("#F8E6BF", "#6B4300"),
     "TP": ("#D3EBDB", "#17543A"),
@@ -25,26 +24,29 @@ class Cell:
     span: int
     kind: str
     title: str
-    lines: list  # details, most important first
+    lines: list
     tip: str
 
 
 @dataclass
 class Sheet:
     title: str
-    lanes: list  # group names, or one empty name
+    lanes: list
     days: list
     times: list
     cells: list = field(default_factory=list)
-    blocked: set = field(default_factory=set)  # slots where a teacher is unavailable
-    show_free: bool = True  # name the free days (students only)
+    blocked: set = field(default_factory=set)
+    show_free: bool = True
 
     def free(self, day):
         return self.show_free and bool(self.cells) and not any(c.day == day for c in self.cells)
 
+    def at_home(self, day):
+        kinds = {c.kind for c in self.cells if c.day == day}
+        return self.show_free and kinds == {"En ligne"}
+
 
 def build(work, view, key):
-    """view: 'section' (formation, section), 'group' (formation, section, group), 'teacher' id or 'room' name."""
     f, plan = work.faculty, work.plan
     lanes = f.groups[key] if view == "section" else [""]
     if view in ("section", "group"):
@@ -57,7 +59,7 @@ def build(work, view, key):
     if not plan:
         return sheet
     for s in f.sessions:
-        if s.id not in plan.placed:  # added since the last timetable
+        if s.id not in plan.placed:
             continue
         day, slot, room = plan.placed[s.id]
         if view in ("section", "group"):
@@ -76,7 +78,6 @@ def build(work, view, key):
     return sheet
 
 
-# ---- drawing ------------------------------------------------------------
 def font(size, bold=False):
     f = QFont("Segoe UI")
     f.setPixelSize(size)
@@ -94,8 +95,6 @@ def natural_height(sheet):
 
 
 class Layout:
-    """Where every day, slot and lane falls in a given width and height."""
-
     def __init__(self, sheet, width, height):
         self.sheet = sheet
         many = len(sheet.lanes) > 1
@@ -115,7 +114,6 @@ class Layout:
         return QRectF(self.left + slot * self.col, self.day_top[day] + lane * self.lane, self.col, height)
 
     def cells(self):
-        """[(cell, rectangle, clash)]. Sessions in the same place share it and are marked."""
         same = defaultdict(list)
         for c in self.sheet.cells:
             same[c.day, c.slot, c.lane].append(c)
@@ -145,6 +143,10 @@ def draw(p, sheet, width, height):
         p.setPen(QColor(SOFT if free else INK))
         p.setFont(font(13, not free))
         p.drawText(QRectF(4, top, DAY_COL - 6, bottom - top), Qt.AlignVCenter | Qt.AlignLeft, name)
+        if sheet.at_home(d):
+            p.setFont(font(11))
+            p.setPen(QColor(SOFT))
+            p.drawText(QRectF(4, (top + bottom) / 2 + 9, DAY_COL - 6, 16), Qt.AlignVCenter | Qt.AlignLeft, "Journée libre")
         if free:
             p.setFont(font(12))
             p.drawText(QRectF(lay.left + PAD, top, width - lay.left, bottom - top), Qt.AlignVCenter, "Journée libre")
@@ -184,7 +186,7 @@ def _cell(p, c, r, clash):
     bold, plain = font(12, True), font(11)
     mb, mp = QFontMetricsF(bold), QFontMetricsF(plain)
     label = c.kind + "  "
-    if inside.height() < 52:  # two lines
+    if inside.height() < 52:
         y = inside.center().y()
         p.setFont(bold)
         p.drawText(QRectF(inside.left(), y - 16, inside.width(), 16), Qt.AlignVCenter,
@@ -198,11 +200,11 @@ def _cell(p, c, r, clash):
     def tall(t):
         return mb.boundingRect(QRectF(0, 0, inside.width(), 400), Qt.TextWordWrap, t).height()
     words = text.split(" ")
-    while tall(text) > 36 and len(words) > 3:  # longer than two lines: drop the last words
+    while tall(text) > 36 and len(words) > 3:
         words.pop()
         text = " ".join(words) + "…"
     lines = 1 if tall(text) < 20 else 2
-    apart = sum(map(mp.horizontalAdvance, c.lines)) + 8 > inside.width()  # details need a line each
+    apart = sum(map(mp.horizontalAdvance, c.lines)) + 8 > inside.width()
     total = lines * 16 + 2 + 16 * (1 + apart)
     top = inside.top() + max(0, (inside.height() - total) / 2)
     p.drawText(QRectF(inside.left(), top, inside.width(), lines * 16 + 2), Qt.TextWordWrap, text)
@@ -217,7 +219,6 @@ def _cell(p, c, r, clash):
 
 
 def _split(p, metrics, lines, r):
-    """First detail on the left, second (room or teacher) on the right; the right one is never cut."""
     left, right = lines
     w = min(metrics.horizontalAdvance(right) + 2, r.width() * 0.6)
     p.drawText(r, Qt.AlignVCenter | Qt.AlignRight, metrics.elidedText(right, Qt.ElideRight, w))
@@ -225,7 +226,6 @@ def _split(p, metrics, lines, r):
 
 
 class SheetView(QWidget):
-    """The timetable on screen."""
     slot_clicked = pyqtSignal(int, int)
 
     def __init__(self):
@@ -285,8 +285,7 @@ class SheetView(QWidget):
 
 
 def export_pdf(path, sheets, made, semester):
-    """One landscape A4 page per timetable. Raises OSError if the file cannot be written."""
-    with open(path, "ab"):  # QPdfWriter stays silent when the file is open in a PDF reader
+    with open(path, "ab"):
         pass
     out = QPdfWriter(str(path))
     out.setPageLayout(QPageLayout(QPageSize(QPageSize.A4), QPageLayout.Landscape, QMarginsF(10, 9, 10, 9),
@@ -311,7 +310,7 @@ def export_pdf(path, sheets, made, semester):
         p.translate(0, 40)
         room = high - 40
         need = natural_height(sheet)
-        if need > room:  # many groups: shrink the page rather than cut it
+        if need > room:
             k = room / need
             p.scale(k, k)
             draw(p, sheet, wide / k, need)

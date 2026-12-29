@@ -1,4 +1,3 @@
-"""Cards, forms and small helpers shared by the dashboard and the timetable view."""
 from PyQt5.QtCore import QEvent, QObject, Qt, pyqtSignal
 from PyQt5.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QFrame, QHBoxLayout, QHeaderView,
                              QLabel, QLineEdit, QMessageBox, QPushButton, QSpinBox, QTableWidget, QTableWidgetItem,
@@ -28,15 +27,11 @@ def button(text, slot, name=None):
 
 
 class NoWheel(QObject):
-    """Scrolling the page must not change a value by accident."""
-
     def eventFilter(self, w, e):
         return e.type() == QEvent.Wheel and not w.hasFocus()
 
 
 class TeachingDialog(QDialog):
-    """Choose a module, a type and groups to give to a teacher."""
-
     def __init__(self, parent, faculty, name):
         super().__init__(parent)
         self.f = faculty
@@ -119,7 +114,6 @@ class TeachingDialog(QDialog):
 
 
 class TeacherCard(QFrame):
-    """Beside a teacher's timetable: name, limit, sessions given. Skills are in the dashboard."""
     changed = pyqtSignal()
 
     def __init__(self, work):
@@ -268,8 +262,6 @@ def fill(w, rows):
 
 
 class Form(QDialog):
-    """A small form that stays open, with the reason, when an entry is refused."""
-
     def __init__(self, parent, title, yes, rows, save, note=""):
         super().__init__(parent)
         self.setWindowTitle(title)
@@ -319,7 +311,6 @@ YEAR_NOTE = ("En 1re année, les échanges de TD et TP entre groupes restent col
 
 
 def new_formation(parent, work):
-    """Returns the code of the new formation, or None."""
     code = QLineEdit(placeholderText="Par exemple L2-ACAD")
     name, cycle, year = formation_fields()
     d = Form(parent, "Nouvelle formation", "Créer", [("Code", code), ("Nom", name), ("Cycle", cycle), ("Année", year)],
@@ -347,7 +338,6 @@ def room_types(current):
 
 
 class RoomCard(QFrame):
-    """Name, type and capacity of one room."""
     changed = pyqtSignal(str)
     deleted = pyqtSignal()
 
@@ -382,7 +372,7 @@ class RoomCard(QFrame):
 
     def show_room(self, room):
         f = self.work.faculty
-        self.room = None  # filling the fields is not an edit
+        self.room = None
         kind = self.work.room_type(room)
         self.name.setText(room)
         self.kind.setCurrentIndex(self.kind.findData(kind))

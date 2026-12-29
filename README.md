@@ -4,6 +4,12 @@ Plans every section and group of the faculty in one click, with no overlap.
 
 Start: double-click `EmploiDuTemps.bat`. Needs Python 3.11 or later with `PyQt5`.
 
+## Days off
+- First year never comes on Saturday.
+- Every group gets a second day off when it fits, even if one day then ends at 16:10. After such a day, the next one is free when possible.
+- Online lectures are only placed on a day when the section does not come.
+
+## Files
 | Path | Role |
 |---|---|
 | `edt/swap.py` | Group swaps for TD and TP |
@@ -25,6 +31,6 @@ Start: double-click `EmploiDuTemps.bat`. Needs Python 3.11 or later with `PyQt5`
     python tests/test_edit.py       test the data changes
     python tests/test_semesters.py  test the two semesters
     python tests/test_window.py     click through the window
-    cd /d "C:\Users\firefly\Desktop\LALA js1\DesktopVersion"
+    cd /d "C:\Users\firefly\Desktop\LALA js1"
     python -m edt.window
     del saved\work.json

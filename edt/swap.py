@@ -1,38 +1,21 @@
-"""Group swaps: arrange the TD and TP of one section into rows.
-
-A row is one slot where the groups study side by side, each with its own teacher.
-Two rows form a swap when the same teachers stay and the groups change places:
-
-    row 1:  G1 Analyse (A)   G2 Algebre (C)   G3 Analyse (B)   G4 Algebre (D)
-    row 2:  G1 Algebre (C)   G2 Analyse (A)   G3 Algebre (D)   G4 Analyse (B)
-
-This is an edge colouring. Groups and teachers are the two sides of a bipartite graph,
-each session is an edge and each row a colour: neither a group nor a teacher may meet the
-same colour twice. Koenig's theorem says the number of rows needed is exactly the largest
-number of sessions held by one group or one teacher, so no slot is wasted.
-
-The colouring is then improved with Kempe chains: exchanging two rows along a connected
-chain of groups and teachers always leaves a valid colouring.
-"""
 import math
 import random
 from collections import Counter, defaultdict
 
 
 def colour(edges):
-    """edges: [(group, teacher)]. Returns (rows needed, row of each edge)."""
     degree = Counter()
     for g, t in edges:
         degree["g", g] += 1
         degree["t", t] += 1
     k = max(degree.values(), default=0)
-    at = defaultdict(dict)  # vertex -> {row: edge}
+    at = defaultdict(dict)
     row = [None] * len(edges)
     for e, (g, t) in enumerate(edges):
         u, v = ("g", g), ("t", t)
         a = next(c for c in range(k) if c not in at[u])
         b = next(c for c in range(k) if c not in at[v])
-        if a != b:  # free row a at v by flipping the a/b chain that starts there
+        if a != b:
             _flip(chain(at, edges, v, a, b), row, at, edges, a, b)
         row[e] = a
         at[u][a] = at[v][a] = e
@@ -40,7 +23,6 @@ def colour(edges):
 
 
 def chain(at, edges, start, a, b):
-    """Edges of the path or cycle of rows a and b through `start`, beginning with row a."""
     found, vertex, want = [], start, a
     while want in at[vertex]:
         e = at[vertex][want]
@@ -66,10 +48,6 @@ def _flip(chained, row, at, edges, a, b):
 
 
 def rows_of(sessions, seed=0, effort=6000):
-    """Arrange the TD/TP sessions of one section.
-
-    Returns a list of blocks; a block is one or two rows; a row is a list of sessions.
-    """
     if not sessions:
         return []
     rng = random.Random(seed)
@@ -82,7 +60,6 @@ def rows_of(sessions, seed=0, effort=6000):
     teachers = sorted({t for _, t in edges})
 
     def score(b):
-        """Quality of the block made of rows 2b and 2b+1."""
         x, y = 2 * b, 2 * b + 1
         s = 0.0
         for t in teachers:
@@ -95,7 +72,7 @@ def rows_of(sessions, seed=0, effort=6000):
             if ex is not None and ey is not None:
                 s += 1
                 if sessions[ex].module == sessions[ey].module:
-                    s -= 4  # the same module twice in a row is not a swap
+                    s -= 4
         return s + 0.5 * (size[0] == len(groups)) + 0.5 * (size[1] == len(groups))
     scores = [score(b) for b in range(k // 2)]
     best, best_row = sum(scores), row[:]
@@ -127,7 +104,6 @@ def rows_of(sessions, seed=0, effort=6000):
 
 
 def swap_share(blocks):
-    """(sessions inside a real swap, sessions): both rows keep that teacher and the group changes."""
     good = total = 0
     for block in blocks:
         total += sum(len(r) for r in block)

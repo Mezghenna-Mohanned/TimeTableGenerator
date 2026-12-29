@@ -1,15 +1,3 @@
-"""Give the starting data a staff of realistic size, each person with their own subjects.
-
-    build(semesters, count)
-
-The faculty site lists every name it has ever printed, far more people than the permanent staff.
-Here the same teaching is shared between `count` placeholder teachers. A teacher keeps to one
-field when possible (only Analyse, or Algorithmique and Architecture), to few modules, and to few
-types: some only give TP, some only TD. The same person has the same field in both semesters.
-
-This is simulated annealing on "shares". A share is what one person taught to one section: it stays
-in one piece, so the swaps between groups that the official timetable allows are still possible.
-"""
 import math
 import random
 import re
@@ -17,7 +5,7 @@ from collections import Counter, defaultdict
 
 from .data import TYPES, Teacher, skill
 
-FIELDS = [(name, re.compile(words, re.I)) for name, words in (  # first match wins
+FIELDS = [(name, re.compile(words, re.I)) for name, words in (
     ("Sécurité", r"identity"),
     ("Bases de données et SI", r"^bdd"),
     ("Compilation et langages", r"^compil"),
@@ -42,9 +30,9 @@ FIELDS = [(name, re.compile(words, re.I)) for name, words in (  # first match wi
 MOVES = 500_000
 
 
-MIXED = {("Cours", "TD"): 6, ("Cours", "TP"): 10, ("TD", "TP"): 12, ("Cours", "TD", "TP"): 34}  # one type costs nothing
+MIXED = {("Cours", "TD"): 6, ("Cours", "TP"): 10, ("TD", "TP"): 12, ("Cours", "TD", "TP"): 34}
 
-ONE_TYPE = {"TP": 0.75, "TD": 0.4}  # part of these hours given by people who do nothing else
+ONE_TYPE = {"TP": 0.75, "TD": 0.4}
 
 
 def field_of(module):
@@ -60,7 +48,6 @@ def _shares(semesters):
 
 
 def build(semesters, count, seed=1):
-    """Replace the teachers of these semesters by `count` new ones, the same people in each."""
     rng = random.Random(seed)
     shares = sorted(_shares(semesters), key=lambda x: (x[4], x[3], x[2], x[0], x[1]))
     total = Counter()
@@ -68,7 +55,6 @@ def build(semesters, count, seed=1):
         total[n] += c
     fair = {n: t / count for n, t in total.items()}
 
-    # Start: each field gets people in proportion to its busiest semester.
     need = defaultdict(Counter)
     for n, _, _, _, field, c in shares:
         need[field][n] += c / fair[n]
@@ -81,7 +67,6 @@ def build(semesters, count, seed=1):
         members[x] = range(first, first + people[x])
         first += people[x]
 
-    # Some of them give a single type, as many as the hours of both semesters allow.
     hours = Counter()
     for n, _, _, kind, field, c in shares:
         hours[field, kind, n] += c / fair[n]
@@ -93,7 +78,7 @@ def build(semesters, count, seed=1):
                 only[next(free)] = kind
 
     load = [Counter() for _ in range(count)]
-    subjects = [Counter() for _ in range(count)]  # (semester, module) -> shares
+    subjects = [Counter() for _ in range(count)]
     types, fields = ([Counter() for _ in range(count)] for _ in range(2))
 
     def cost(t):
@@ -123,7 +108,7 @@ def build(semesters, count, seed=1):
         if a == b:
             continue
         j = None
-        if rng.random() < 0.5:  # exchange with a share of the other person
+        if rng.random() < 0.5:
             j = rng.randrange(len(shares))
             b = at[j]
             if a == b or shares[j][0] != shares[i][0]:
@@ -141,7 +126,6 @@ def build(semesters, count, seed=1):
             if j is not None:
                 put(a, shares[j], -1), put(b, shares[j], 1)
 
-    # Numbered by field, then by types, so the list is easy to read.
     main = [max(fields[t], key=lambda x: (fields[t][x], x)) for t in range(count)]
     rank = sorted(range(count), key=lambda t: (fields_in_order.index(main[t]), [-types[t][k] for k in TYPES]))
     number = {t: f"T{i + 1:03d}" for i, t in enumerate(rank)}

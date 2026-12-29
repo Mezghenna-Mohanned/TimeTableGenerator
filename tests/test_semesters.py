@@ -1,4 +1,3 @@
-"""Run: python tests/test_semesters.py [name]   Two semesters side by side."""
 import json
 import sys
 import tempfile
@@ -33,7 +32,6 @@ def test_semesters_are_separate():
     p1, before = w.plan, json.dumps(s1.to_dict())
     w.current = S2
     assert w.plan is None and w.faculty is not s1
-    # a timetable computed for S2 lands in S2 even if S1 is on screen by then
     plan = generate(w.faculty, 0, seeds=(1,))
     w.current = S1
     w.set_plan(plan, S2)
@@ -65,7 +63,7 @@ def test_staff_and_rooms_are_shared():
     assert all(t not in {s.teacher for s in f.sessions} for f in (a, b))
     s = next(s for s in b.sessions if s.type == "TP")
     w.set_types(t, ["TD"])
-    w.assign(t, s.formation, s.section, s.module, "TP")  # the type is noted for the year, the module for S2
+    w.assign(t, s.formation, s.section, s.module, "TP")
     assert a.teachers[t].types == b.teachers[t].types == ["TD", "TP"] and s.name in b.teachers[t].modules and not a.teachers[t].modules
     w.change_room("109T", "Amphi A", "Cours", 7)
     assert all("Amphi A" in f.lecture_rooms and "109T" not in f.all_rooms() and f.seats["Amphi A"] == 7 for f in (a, b))
@@ -86,7 +84,6 @@ def test_staff_and_rooms_are_shared():
 
 
 def test_file_from_the_previous_version():
-    """Its teachers have no modules: it is recognised, never read halfway or overwritten."""
     w = work()
     w.save()
     old = json.loads(w.path.read_text(encoding="utf-8"))
@@ -109,7 +106,7 @@ def test_shipped_file():
     assert list(shipped) == [S1, S2]
     a, b = Faculty.load(S1), Faculty.load(S2)
     assert all(x.name == f"Enseignant {t[1:]}" for f in (a, b) for t, x in f.teachers.items())
-    assert {k: a.groups[k] for k in b.groups} == b.groups  # this year's sections and groups
+    assert {k: a.groups[k] for k in b.groups} == b.groups
     assert list(a.teachers) == list(b.teachers) and len(a.teachers) == 150 and a.all_rooms() == b.all_rooms()
     for f in (a, b):
         load = Counter(s.teacher for s in f.sessions if s.teacher)

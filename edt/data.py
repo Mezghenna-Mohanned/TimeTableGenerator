@@ -1,8 +1,3 @@
-"""Read the USTHB data and list every session to plan, with placeholder teachers.
-
-Sessions come from the weekly volume of each module, so every group gets all its
-lectures, TD and TP. The official timetable only tells who teaches whom and where.
-"""
 import json
 import random
 import re
@@ -11,10 +6,10 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DATA_FILE = ROOT / "data" / "usthb_2026-2027_S1.json"  # from the site, with the real names
-APP_FILE = Path(__file__).resolve().parent / "faculty.json"  # {semester: data} the app ships with, no real names
+DATA_FILE = ROOT / "data" / "usthb_2026-2027_S1.json"
+APP_FILE = Path(__file__).resolve().parent / "faculty.json"
 TYPES = ("Cours", "TD", "TP")
-DEFAULT_GROUPS = 4  # for the sections the faculty lists with an empty timetable
+DEFAULT_GROUPS = 4
 
 
 @dataclass
@@ -22,11 +17,11 @@ class Session:
     id: int
     formation: str
     section: str
-    group: str | None  # None: the whole section attends
+    group: str | None
     module: str
     name: str
-    type: str  # Cours, TD, TP or En ligne
-    teacher: str | None  # teacher id
+    type: str
+    teacher: str | None
     online: bool
 
 
@@ -34,30 +29,28 @@ class Session:
 class Teacher:
     id: str
     name: str
-    max_sessions: int = 0  # per week; 0 means no limit
-    unavailable: set = field(default_factory=set)  # {(day, slot)}
-    types: list = field(default_factory=lambda: list(TYPES))  # what this person gives: Cours, TD, TP
-    modules: list = field(default_factory=list)  # names of the modules this person can teach, this semester
+    max_sessions: int = 0
+    unavailable: set = field(default_factory=set)
+    types: list = field(default_factory=lambda: list(TYPES))
+    modules: list = field(default_factory=list)
 
     def can(self, session):
         return session.name in self.modules and skill(session.type) in self.types
 
 
 def skill(kind):
-    """An online lecture asks for the same skill as a lecture."""
     return "Cours" if kind == "En ligne" else kind
 
 
 class Faculty:
-    """One semester. Built from the site data with Faculty(), or read from the app's file with Faculty.load()."""
-    note = ""  # shown with the formations when the data needs a human eye
+    note = ""
 
     def __init__(self, path=DATA_FILE):
         raw = json.loads(Path(path).read_text(encoding="utf-8"))
         self.days = raw["days"]
         self.times = [s["time"] for s in raw["time_slots"]]
         self.formations = {f["code"]: f for f in raw["formations"]}
-        self.groups = {}  # (formation, section) -> group names
+        self.groups = {}
         self.empty = set()
         for code, f in self.formations.items():
             for s in f["sections"]:
@@ -66,16 +59,15 @@ class Faculty:
                     self.empty.add((code, s["name"]))
         self.teachers = {}
         names = [t["name"] for t in raw["teachers"]]
-        random.Random(2026).shuffle(names)  # the numbering must not follow the alphabet
-        self.alias = {name: self.new_teacher() for name in names}  # real name -> placeholder; never written to a file
+        random.Random(2026).shuffle(names)
+        self.alias = {name: self.new_teacher() for name in names}
         official = [{**r, "teacher": self.alias.get(r["teacher"])} for r in raw["sessions"]]
         self.sessions = self._sessions(official)
-        self.next_id = len(self.sessions)  # never reused, so a timetable cannot mistake a session
+        self.next_id = len(self.sessions)
         self._tidy()
         self._rooms(raw["rooms"], raw["sessions"])
 
     def year(self, formation):
-        """Year of study since the start: a first-year Master student is in year 4."""
         f = self.formations[formation]
         return f["year"] + (3 if f["cycle"] == "Master" else 0)
 
@@ -83,7 +75,6 @@ class Faculty:
         return sorted({*self.lecture_rooms, *self.td_rooms, *self.tp_rooms, *self.own_room.values()})
 
     def _tidy(self):
-        """Weekly hours and online lectures, as they really are in the sessions."""
         for code, f in self.formations.items():
             first = next(s for c, s in self.groups if c == code)
             for m in f["modules"]:
@@ -94,16 +85,13 @@ class Faculty:
                 for s in mine:
                     s.type = "En ligne" if s.online else "Cours"
 
-    # ---- teachers -------------------------------------------------------
     def new_teacher(self, after=0):
-        """Add a teacher numbered after every teacher here, and after `after`."""
         tid = f"T{max([after, *(int(t[1:]) for t in self.teachers)]) + 1:03d}"
         self.teachers[tid] = Teacher(tid, f"Enseignant {tid[1:]}")
         return tid
 
-    # ---- sessions -------------------------------------------------------
     def _sessions(self, official):
-        taught = defaultdict(Counter)  # (formation, section, module, type) -> (group, teacher) counts
+        taught = defaultdict(Counter)
         count = Counter()
         online = set()
         for r in official:
@@ -140,13 +128,11 @@ class Faculty:
         return out
 
     def _need(self, k, groups, volume, count):
-        """Sessions per group. A module that few groups take, from year 3, is an option: leave it so."""
         having = sum(count[k, g] > 0 for g in groups)
         option = self.year(k[0]) > 2 and k[:2] not in self.empty and having <= len(groups) / 2
         return {g: (min(volume, count[k, g]) if option else volume) for g in groups}
 
     def _share(self, need, taught):
-        """One teacher per group: the official one, else the least busy of the module, else a new one."""
         staff, load = {}, Counter()
         for g in need:
             own = Counter({t: c for (gg, t), c in taught.items() if gg == g and t})
@@ -162,11 +148,10 @@ class Faculty:
             load[staff[g]] += need[g]
         return staff
 
-    # ---- rooms ----------------------------------------------------------
     def _rooms(self, rooms, official):
         self.room_types = {r["name"]: r["type"] for r in rooms}
-        self.used = defaultdict(Counter)  # (formation, type) -> rooms used officially
-        self.seats = Counter()  # lecture room -> groups of the largest section seen in it
+        self.used = defaultdict(Counter)
+        self.seats = Counter()
         for r in official:
             if r["room"]:
                 self.used[r["formation"], r["type"]][r["room"]] += 1
@@ -177,12 +162,9 @@ class Faculty:
         self.td_rooms = sorted(r for r in common if re.fullmatch(r"BM[\d-]+|\d+D?", r))
         self.tp_rooms = sorted(r for r in common if re.fullmatch(r"TP\.?C?\d+[AB]?|E\d\.\d+", r) and self.room_types[r] == "TP")
         self.lecture_rooms = sorted(r for r in common if r in self.seats and self.room_types[r] in ("Cours", "Conférence") and "salle" not in r)
-        # distance-learning sections always stay in their own room
         self.own_room = {c: self.used[c, "Cours"].most_common(1)[0][0] for c in self.formations if c.endswith("SIGL")}
 
-    # ---- the app's own file ---------------------------------------------
     def to_dict(self):
-        """Everything the app needs, and nothing that names a real teacher."""
         modules = ("code", "name", "cours_per_week", "td_per_group", "tp_per_group", "online")
         return {
             "days": self.days, "times": self.times, "note": self.note,
@@ -213,6 +195,5 @@ class Faculty:
 
     @classmethod
     def load(cls, semester=None, path=APP_FILE):
-        """A semester the app ships with; the first one by default."""
         shipped = json.loads(Path(path).read_text(encoding="utf-8"))
         return cls.from_dict(shipped[semester or next(iter(shipped))])

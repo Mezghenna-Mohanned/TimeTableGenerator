@@ -1,4 +1,3 @@
-"""Run: python tests/test_window.py [donnees|semestres|enseignants]   Clicks through the window, on a temporary copy of the data."""
 import sys
 import tempfile
 import time
@@ -24,7 +23,6 @@ def until(test, seconds=60):
 
 
 def answer(text, seen, fill=None):
-    """Click the button `text` of the next dialog that opens."""
     def look():
         d = QApplication.activeModalWidget()
         if not d:
@@ -33,7 +31,7 @@ def answer(text, seen, fill=None):
         if fill:
             fill(d)
         next(b for b in d.findChildren(win.QPushButton) if b.text().replace("&", "") == text).click()
-        if d.isVisible() and isinstance(d, Form):  # refused: the form stays open and says why
+        if d.isVisible() and isinstance(d, Form):
             seen.append(d.error.text())
             d.reject()
     QTimer.singleShot(50, look)
@@ -45,7 +43,6 @@ def click(b):
 
 
 def put(name=None, numbers=(), online=None, code=None):
-    """Fill in a small form."""
     def fill(d):
         fields = d.findChildren(QLineEdit, options=Qt.FindDirectChildrenOnly)
         for field, text in zip(fields, [x for x in (code, name) if x is not None]):
@@ -62,7 +59,6 @@ def press(text, on):
 
 
 def editor(w, done):
-    """The dashboard: formations, modules, sections and rooms."""
     f, g = (x.faculty for x in w.work.semesters.values())
     seen, board = [], w.dashboard
     w.show_view(1)
@@ -76,9 +72,9 @@ def editor(w, done):
 
     def hours(panel, row, column):
         return panel.modules.cellWidget(row, column).findChild(QSpinBox)
-    hours(p1, 0, 2).setValue(2)  # one more TD of Algebre: 16 groups
+    hours(p1, 0, 2).setValue(2)
     assert len(f.sessions) == n + 16 and len(g.sessions) == m and len(w.problems) == start + 16 and p1.modules.item(0, 4).text() == "3"
-    hours(p2, 0, 1).setValue(2)  # one more lecture in S2 only: 4 sections
+    hours(p2, 0, 1).setValue(2)
     assert len(f.sessions) == n + 16 and len(g.sessions) == m + 4 and len(w.problems) == start + 16
     hours(p1, 0, 2).setValue(1)
     hours(p2, 0, 1).setValue(1)
@@ -115,7 +111,7 @@ def editor(w, done):
     answer("Supprimer", seen)
     click(p1.section_delete)
     assert ("ING1-INFO", "A") not in f.groups and ("ING1-INFO", "A") in g.groups
-    click(page.see)  # the section on screen before is gone
+    click(page.see)
     assert w.main.currentIndex() == 1 and w.view == "section" and w.key == ("ING1-INFO", "B") and w.tree.currentItem().text(0) == "Section B"
     w.show_view(0)
     done("sections et groupes")
@@ -140,7 +136,7 @@ def editor(w, done):
     answer("Supprimer", seen)
     click(page.kill)
     assert "M1-IL" not in f.formations and "M1-IL" not in g.formations and page.code in f.formations
-    page.search.setText("mécanique du")  # by module
+    page.search.setText("mécanique du")
     found = {i.data(0, Qt.UserRole) for i in page._items() if not i.isHidden()}
     assert found == {c for x in (f, g) for c, y in x.formations.items() if any("mécanique du" in m["name"].casefold() for m in y["modules"])} != set()
     page.search.clear()
@@ -188,7 +184,6 @@ def fix_waiting(w, seen):
 
 
 def staff(w, done):
-    """The teachers page of the dashboard."""
     (s1, a), (s2, b) = ((n, x.faculty) for n, x in w.work.semesters.items())
     seen, page = [], w.dashboard.teachers
     w.show_view(0)
@@ -204,7 +199,7 @@ def staff(w, done):
     page.search.setText("analyse 1")
     assert shown() and all(any("Analyse 1".casefold() in m.casefold() for f in (a, b) for m in f.teachers[t].modules) for t in shown())
     page.search.clear()
-    page.table.sortItems(3, Qt.DescendingOrder)  # the busiest first, as numbers
+    page.table.sortItems(3, Qt.DescendingOrder)
     loads = [page.table.item(i, 3).data(Qt.DisplayRole) for i in range(150)]
     assert loads == sorted(loads, reverse=True)
     done("chercher, filtrer, trier")
@@ -267,7 +262,6 @@ def staff(w, done):
 
 
 def semesters(w, done):
-    """The switch, and what each semester keeps for itself."""
     s1, s2 = list(w.work.semesters)
     a, b = (w.work.semesters[n].faculty for n in (s1, s2))
     w.show_view(1)
@@ -281,14 +275,14 @@ def semesters(w, done):
     click(w.go)
     assert w.computing == s2
     QTest.qWait(300)
-    w.semester.setCurrentText(s1)  # leave while it is computing
+    w.semester.setCurrentText(s1)
     assert w.stack.currentIndex() == 0 and s2 in w.doing.text() and w.go.text() == "Générer le S1"
-    w.show_view(0)  # and look at the dashboard when it ends
+    w.show_view(0)
     until(lambda: w.thread is None)
     assert w.work.semesters[s1].plan is plan and w.work.semesters[s2].plan and w.problems == []
     w.show_view(1)
     w._open(("section", ("M2-IL", "A")))
-    w.semester.setCurrentText(s2)  # no second year of Master in S2
+    w.semester.setCurrentText(s2)
     assert w.view == "section" and w.key[0] in b.formations and "Aucun chevauchement" in w.state.text()
     done("calcul d'un semestre pendant qu'on regarde l'autre")
     w.tabs.setCurrentIndex(1)
@@ -306,7 +300,7 @@ def semesters(w, done):
     path = Path(tempfile.mkdtemp()) / "s2.pdf"
     w.export_to(str(path), "section")
     doc = pymupdf.open(path)
-    assert len(doc) == 50 and s2 in doc[0].get_text(), len(doc)  # 54 sections, 4 without modules yet
+    assert len(doc) == 50 and s2 in doc[0].get_text(), len(doc)
     doc.close()
     done("PDF du S2")
     again = Work(w.work.path)
@@ -359,7 +353,7 @@ def main():
     if "semestres" in sys.argv:
         semesters(w, done)
         return w.close()
-    if "donnees" in sys.argv:  # only the data pages
+    if "donnees" in sys.argv:
         editor(w, done)
         click(w.go)
         until(lambda: w.thread is None)
@@ -367,7 +361,6 @@ def main():
         done("régénérer après toutes les modifications")
         return w.close()
 
-    # every view shows exactly the sessions of the plan
     total = {"section": 0, "teacher": 0, "room": 0}
     keys = {"section": list(f.groups), "teacher": list(f.teachers), "room": {p[2] for p in w.work.plan.placed.values() if p[2]}}
     for view, ks in keys.items():
@@ -491,7 +484,7 @@ def main():
         doc.close()
     seen = []
     answer("OK", seen)
-    w.export_to(str(folder), "this")  # a folder cannot be written as a file
+    w.export_to(str(folder), "this")
     assert "ne peut pas" in seen[0]
     done("PDF")
 
